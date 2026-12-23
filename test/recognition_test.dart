@@ -14,6 +14,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/practice_setup.dart';
+
 void main() {
   const channel = MethodChannel('studio.dit/device');
   const capture = bool.fromEnvironment('CAPTURE_RECOGNITION');
@@ -124,15 +126,11 @@ void main() {
   }
 
   Future<void> mode(WidgetTester tester, String label) async {
-    final sending = label == 'Send signals';
-    await tap(
+    await setUpPractice(
       tester,
-      find.byKey(ValueKey('practice-direction-${sending ? 'send' : 'listen'}')),
+      sending: label == 'Send signals',
+      choices: label == '4 choices',
     );
-    await tester.pumpAndSettle();
-    final choices = label == '4 choices';
-    await tester.tap(find.text(choices ? '4' : 'Type').last);
-    await tester.pumpAndSettle();
   }
 
   Future<void> close(WidgetTester tester) async {
@@ -158,13 +156,6 @@ void main() {
       await tester.enterText(answer, target.toLowerCase());
       await tap(tester, find.text('Check'));
       expect(answers, [(target, false), (target, true)]);
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('practice-correct')))
-            .data,
-        '1',
-      );
-      expect(find.text('50%'), findsOneWidget);
       await tap(tester, find.text('Check'));
       expect(answers.length, 2);
       await tester.pump(const Duration(milliseconds: 649));
@@ -247,10 +238,7 @@ void main() {
     tester,
   ) async {
     await open(tester, choices: true);
-    await tap(tester, find.byKey(const ValueKey('practice-group')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Numbers').last);
-    await tester.pumpAndSettle();
+    await setUpPractice(tester, group: '0123456789');
     expect('0123456789', contains(question(tester)));
     expect(
       tester
@@ -266,7 +254,6 @@ void main() {
     (tester) async {
       for (final group in ['@words', '@sentences']) {
         await open(tester, group: group, choices: true);
-        expect(find.text('NAME THIS WORD OR SENTENCE'), findsOneWidget);
         expect(
           tester
               .widget<Text>(find.byKey(const ValueKey('recognition-code')))
@@ -356,7 +343,7 @@ void main() {
     tester,
   ) async {
     await open(tester, group: 'A', sound: true, vibration: true);
-    await tap(tester, find.text('Listen'));
+    await tap(tester, find.byTooltip('Listen'));
     final patterns = calls.where((c) => c.method == 'playPattern').toList();
     expect(patterns.length, 1);
     expect(patterns.single.arguments, {
@@ -384,7 +371,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(light(), off);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Listen'), findsOneWidget);
+    expect(find.byTooltip('Listen'), findsOneWidget);
     expect(calls.where((c) => c.method == 'vibrate'), isEmpty);
     expect(
       calls.where((c) => c.method == 'tone' && c.arguments == true),
@@ -399,15 +386,15 @@ void main() {
     final ready = Completer<int>();
     patternReady = ready.future;
     await open(tester, group: 'A', sound: true, vibration: true);
-    await tap(tester, find.text('Listen'));
+    await tap(tester, find.byTooltip('Listen'));
     await tester.pump(const Duration(milliseconds: 350));
     expect(calls.where((c) => c.method == 'playPattern').length, 1);
     expect(calls.where((c) => c.method == 'vibrate'), isEmpty);
-    await tap(tester, find.text('Stop'));
+    await tap(tester, find.byTooltip('Stop'));
     final stopCount = calls.where((c) => c.method == 'stopPattern').length;
     ready.complete(150);
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('Listen'), findsOneWidget);
+    expect(find.byTooltip('Listen'), findsOneWidget);
     expect(calls.where((c) => c.method == 'stopPattern').length, stopCount);
     expect(calls.where((c) => c.method == 'playPattern').length, 1);
     await close(tester);
@@ -418,8 +405,8 @@ void main() {
   ) async {
     patternReady = Future.value(-1);
     await open(tester, group: 'A', sound: true);
-    await tap(tester, find.text('Listen'));
-    expect(find.text('Listen'), findsOneWidget);
+    await tap(tester, find.byTooltip('Listen'));
+    expect(find.byTooltip('Listen'), findsOneWidget);
     expect(calls.where((c) => c.method == 'stopPattern'), isNotEmpty);
     await close(tester);
   });
@@ -447,10 +434,7 @@ void main() {
       if (action == 'mode') {
         await mode(tester, 'Type an answer');
       } else if (action == 'group') {
-        await tap(tester, find.byKey(const ValueKey('practice-group')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Numbers').last);
-        await tester.pumpAndSettle();
+        await setUpPractice(tester, group: '0123456789');
       } else if (action == 'dispose') {
         await close(tester);
         return;
@@ -462,8 +446,8 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
         await tester.pump();
       } else {
-        await tap(tester, find.text('Listen'));
-        await tap(tester, find.text('Stop'));
+        await tap(tester, find.byTooltip('Listen'));
+        await tap(tester, find.byTooltip('Stop'));
       }
       if (action == 'mode' || action == 'group') {
         final changed = question(tester);
@@ -504,20 +488,6 @@ void main() {
       await mode(tester, 'Type an answer');
       expect(find.byTooltip('Show hint'), findsOneWidget);
       expect(find.byTooltip('Back'), findsNothing);
-      expect(
-        find.byKey(const ValueKey('mastery-distribution')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('mastery-distribution-counts')),
-        findsNothing,
-      );
-      final proficiencySegment = find.descendant(
-        of: find.byKey(const ValueKey('mastery-distribution')),
-        matching: find.byType(ColoredBox),
-      );
-      expect(proficiencySegment, findsAtLeastNWidgets(1));
-      expect(tester.getRect(proficiencySegment.first).height, greaterThan(0));
       await tap(tester, find.byTooltip('Show hint'));
       final target = question(tester);
       await tester.enterText(answer, target);
@@ -541,8 +511,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Practice').last);
       await tester.pumpAndSettle();
-      await tap(tester, find.text('4'));
-      await tester.pumpAndSettle();
+      await setUpPractice(tester, choices: true);
       expect(find.byType(OutlinedButton), findsNWidgets(4));
       expect(find.text('Practice').last, findsOneWidget);
       if (capture) {

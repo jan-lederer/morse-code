@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_strings.dart';
+import 'practice_goals.dart';
 
 enum PracticeMode {
   send('Send signals'),
@@ -11,6 +12,20 @@ enum PracticeMode {
   const PracticeMode(this.englishLabel);
   final String englishLabel;
   String get label => tr(englishLabel);
+  bool get isSending => this == send || this == sendChoices;
+  bool get isChoices => this == choices || this == sendChoices;
+
+  /// How an answer is given, without the direction.
+  String get openLabel => switch (this) {
+    send => 'Morse key',
+    type => 'Type',
+    _ => '4 choices',
+  };
+
+  static PracticeMode of({required bool sending, required bool choices}) =>
+      sending
+      ? (choices ? sendChoices : send)
+      : (choices ? PracticeMode.choices : type);
 }
 
 class MasteryDistributionBar extends StatelessWidget {
@@ -18,14 +33,12 @@ class MasteryDistributionBar extends StatelessWidget {
     super.key,
     required this.counts,
     required this.dark,
-    this.showCounts = true,
-    this.height = 16,
+    this.height = 10,
   });
 
   /// Counts are ordered red, yellow, green; the visual bar is green first.
   final List<int> counts;
   final bool dark;
-  final bool showCounts;
   final double height;
 
   static const colors = [
@@ -49,7 +62,7 @@ class MasteryDistributionBar extends StatelessWidget {
           children: [
             Expanded(
               child: Container(
-                height: showCounts ? 12 : height,
+                height: height,
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
                   color: dark
@@ -72,19 +85,6 @@ class MasteryDistributionBar extends StatelessWidget {
                 ),
               ),
             ),
-            if (showCounts) ...[
-              const SizedBox(width: 8),
-              Text(
-                'G ${counts[2]}  Y ${counts[1]}  R ${counts[0]}',
-                key: const ValueKey('mastery-distribution-counts'),
-                style: TextStyle(
-                  fontSize: 9,
-                  color: dark
-                      ? const Color(0xFFB8C0BC)
-                      : const Color(0xFF56657B),
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -92,91 +92,8 @@ class MasteryDistributionBar extends StatelessWidget {
   }
 }
 
-class PracticeStats extends StatelessWidget {
-  const PracticeStats({
-    super.key,
-    required this.correct,
-    required this.attempts,
-    this.examQuestion,
-    this.examLives,
-    this.examStatus = '',
-  });
-  final int correct, attempts;
-  final int? examQuestion, examLives;
-  final String examStatus;
-
-  Widget _stat(String value, String title, {Key? key}) => Expanded(
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(
-          value,
-          key: key,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(width: 4),
-        Flexible(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 9),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 34,
-    child: examQuestion == null
-        ? Row(
-            children: [
-              _stat(
-                '$correct',
-                tr('Correct'),
-                key: const ValueKey('practice-correct'),
-              ),
-              _stat(
-                attempts == 0 ? '0%' : '${(correct / attempts * 100).round()}%',
-                tr('Accuracy'),
-              ),
-              _stat('$attempts', tr('Answers')),
-            ],
-          )
-        : Row(
-            children: [
-              _stat(
-                '$examQuestion / 20',
-                tr('Question'),
-                key: const ValueKey('exam-question'),
-              ),
-              _stat('$examLives', tr('Lives')),
-              Expanded(
-                child: Text(
-                  examStatus == 'passed'
-                      ? tr('PASSED')
-                      : examStatus == 'failed'
-                      ? tr('FAILED')
-                      : tr('Exam'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: examStatus == 'failed'
-                        ? const Color(0xFFE77860)
-                        : examStatus == 'passed'
-                        ? const Color(0xFF648D78)
-                        : null,
-                  ),
-                ),
-              ),
-            ],
-          ),
-  );
-}
-
+/// One line that says what is being practised and how today is going.
+/// Everything that can be changed sits behind it in a sheet.
 class PracticeHeader extends StatelessWidget {
   const PracticeHeader({
     super.key,
@@ -185,152 +102,383 @@ class PracticeHeader extends StatelessWidget {
     required this.groups,
     required this.onMode,
     required this.onGroup,
-    this.onNewSession,
+    this.onSetup,
+    this.goal,
     this.exam = false,
+    this.examQuestion = 0,
+    this.examLives = 3,
+    this.examStatus = '',
+    this.signalButtons = false,
+    this.onSignalButtons,
   });
   final PracticeMode mode;
   final String group;
   final Map<String, String> groups;
   final ValueChanged<PracticeMode> onMode;
   final ValueChanged<String> onGroup;
-  final VoidCallback? onNewSession;
-  final bool exam;
 
-  bool get _sending =>
-      mode == PracticeMode.send || mode == PracticeMode.sendChoices;
-  bool get _choices =>
-      mode == PracticeMode.choices || mode == PracticeMode.sendChoices;
+  /// Called with true when the setup sheet opens and false when it closes.
+  final ValueChanged<bool>? onSetup;
+  final GoalStatus? goal;
+  final bool exam;
+  final int examQuestion, examLives;
+  final String examStatus;
+  final bool signalButtons;
+  final ValueChanged<bool>? onSignalButtons;
+
+  static const _success = Color(0xFF648D78);
+
+  Future<void> _openSetup(BuildContext context) async {
+    // Switching modes replaces the workspace below the sheet, so only the
+    // callbacks of this widget are used once the sheet is open.
+    onSetup?.call(true);
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (_) => _PracticeSetupSheet(
+        mode: mode,
+        group: group,
+        groups: groups,
+        exam: exam,
+        onMode: onMode,
+        signalButtons: signalButtons,
+        onSignalButtons: onSignalButtons,
+      ),
+    );
+    onSetup?.call(false);
+    if (selected != null) onGroup(selected);
+  }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 42,
-    child: Row(
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fraction = exam ? examQuestion / 20 : goal?.todayFraction;
+    final detail = !exam
+        ? '${tr(mode.isSending ? 'Sending' : 'Listening')} · '
+              '${tr(mode.openLabel)}'
+        : switch (examStatus) {
+            'passed' => tr('Exam passed!'),
+            'failed' => tr('Exam failed · three mistakes'),
+            _ => '$examQuestion / 20',
+          };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        for (final sending in [false, true])
-          SizedBox(
-            width: 34,
-            height: 34,
-            child: IconButton(
-              key: ValueKey(
-                'practice-direction-${sending ? 'send' : 'listen'}',
-              ),
-              tooltip: tr(sending ? 'Sending mode' : 'Listening mode'),
-              isSelected: _sending == sending,
-              onPressed: exam
-                  ? null
-                  : () => onMode(
-                      sending
-                          ? (_choices
-                                ? PracticeMode.sendChoices
-                                : PracticeMode.send)
-                          : (_choices
-                                ? PracticeMode.choices
-                                : PracticeMode.type),
-                    ),
-              style: IconButton.styleFrom(
-                backgroundColor: _sending == sending
-                    ? Theme.of(context).colorScheme.secondaryContainer
-                    : Colors.transparent,
-              ),
-              icon: Icon(
-                sending ? Icons.touch_app_outlined : Icons.headphones_outlined,
-                size: 19,
-              ),
-            ),
-          ),
-        const SizedBox(width: 8),
-        SegmentedButton<bool>(
-          key: const ValueKey('practice-answer-style'),
-          segments: [
-            ButtonSegment(value: false, label: Text(tr('Type'))),
-            ButtonSegment(value: true, label: Text('4')),
-          ],
-          selected: {_choices},
-          showSelectedIcon: false,
-          style: SegmentedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-            minimumSize: const Size(30, 34),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          onSelectionChanged: exam
-              ? null
-              : (value) => onMode(
-                  _sending
-                      ? (value.first
-                            ? PracticeMode.sendChoices
-                            : PracticeMode.send)
-                      : (value.first
-                            ? PracticeMode.choices
-                            : PracticeMode.type),
-                ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Tooltip(
-            message: tr('Practice set: ${groups[group] ?? group}'),
-            child: DropdownButton<String>(
-              key: const ValueKey('practice-group'),
-              value: group,
-              isExpanded: true,
-              menuWidth: MediaQuery.sizeOf(context).width * .85,
-              menuMaxHeight: MediaQuery.sizeOf(context).height * .65,
-              underline: const SizedBox(),
-              style: TextStyle(
-                fontFamily: 'Roboto',
-                fontSize: 12,
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-              selectedItemBuilder: (context) => groups.entries
-                  .map(
-                    (entry) => Center(
-                      child: Icon(
-                        _groupIcon(entry.value),
-                        key: ValueKey('practice-group-selected-${entry.key}'),
-                        size: 20,
-                      ),
-                    ),
-                  )
-                  .toList(),
-              items: groups.entries
-                  .map(
-                    (e) => DropdownMenuItem(
-                      value: e.key,
-                      child: Row(
-                        children: [
-                          Icon(
-                            _groupIcon(e.value),
-                            key: ValueKey('practice-group-option-${e.key}'),
-                            size: 18,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              tr(e.value),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              softWrap: false,
+        SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Tooltip(
+                    message: tr('Change practice'),
+                    child: InkWell(
+                      key: const ValueKey('practice-setup'),
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _openSetup(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              mode.isSending
+                                  ? Icons.touch_app_outlined
+                                  : Icons.headphones_outlined,
+                              size: 22,
+                              color: scheme.primary,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tr(groups[group] ?? group)
+                                        .split(' · ')
+                                        .first,
+                                    key: const ValueKey('practice-group'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    detail,
+                                    key: ValueKey(
+                                      exam ? 'exam-question' : 'practice-mode',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.expand_more, size: 20),
+                          ],
+                        ),
                       ),
                     ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value != null) onGroup(value);
-              },
-            ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (exam)
+                Semantics(
+                  label: '${tr('Lives')}: $examLives',
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < 3; i++)
+                        Icon(
+                          i < examLives
+                              ? Icons.favorite
+                              : Icons.favorite_border,
+                          size: 18,
+                          color: i < examLives
+                              ? MasteryDistributionBar.colors.first
+                              : scheme.onSurfaceVariant,
+                        ),
+                    ],
+                  ),
+                )
+              else if (goal case final goal?)
+                Tooltip(
+                  message: tr('Daily goal'),
+                  child: Row(
+                    children: [
+                      Icon(
+                        goal.todayMet
+                            ? Icons.check_circle
+                            : Icons.local_fire_department_outlined,
+                        size: 18,
+                        color: goal.todayMet ? _success : scheme.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${goal.todayCorrect}/${goal.dailyGoal}',
+                        key: const ValueKey('practice-today'),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ),
-        if (onNewSession != null)
-          IconButton(
-            tooltip: tr(exam ? 'Start new exam' : 'New practice'),
-            onPressed: onNewSession,
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-            icon: const Icon(Icons.refresh, size: 19),
+        if (fraction != null)
+          ExcludeSemantics(
+            child: LinearProgressIndicator(
+              key: const ValueKey('practice-progress'),
+              value: fraction,
+              minHeight: 4,
+              borderRadius: BorderRadius.circular(4),
+              color: !exam && goal!.todayMet ? _success : scheme.primary,
+              backgroundColor: scheme.outlineVariant,
+            ),
           ),
       ],
+    );
+  }
+}
+
+class _PracticeSetupSheet extends StatefulWidget {
+  const _PracticeSetupSheet({
+    required this.mode,
+    required this.group,
+    required this.groups,
+    required this.exam,
+    required this.onMode,
+    required this.signalButtons,
+    required this.onSignalButtons,
+  });
+  final PracticeMode mode;
+  final String group;
+  final Map<String, String> groups;
+  final bool exam, signalButtons;
+  final ValueChanged<PracticeMode> onMode;
+  final ValueChanged<bool>? onSignalButtons;
+
+  @override
+  State<_PracticeSetupSheet> createState() => _PracticeSetupSheetState();
+}
+
+class _PracticeSetupSheetState extends State<_PracticeSetupSheet> {
+  late PracticeMode _mode = widget.mode;
+  late bool _signalButtons = widget.signalButtons;
+
+  void _select({bool? sending, bool? choices}) {
+    final mode = PracticeMode.of(
+      sending: sending ?? _mode.isSending,
+      choices: choices ?? _mode.isChoices,
+    );
+    setState(() => _mode = mode);
+    widget.onMode(mode);
+  }
+
+  Widget _title(String text) => Padding(
+    padding: const EdgeInsets.only(top: 18, bottom: 8),
+    child: Text(
+      tr(text),
+      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+    ),
+  );
+
+  Widget _switcher(
+    String name,
+    List<(bool, String, String, IconData)> options,
+    bool selected,
+    ValueChanged<bool> onChanged,
+  ) => SizedBox(
+    width: double.infinity,
+    child: SegmentedButton<bool>(
+      key: ValueKey(name),
+      showSelectedIcon: false,
+      style: SegmentedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+      segments: [
+        for (final (value, id, text, icon) in options)
+          ButtonSegment(
+            value: value,
+            icon: Icon(icon, size: 18),
+            label: Text(
+              tr(text),
+              key: ValueKey('$name-$id'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      selected: {selected},
+      onSelectionChanged: widget.exam
+          ? null
+          : (value) => onChanged(value.first),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(12),
+    child: Material(
+      color: Theme.of(context).colorScheme.surface,
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(28),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr('Change practice'),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: tr('Close'),
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _title('What'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final entry in widget.groups.entries)
+                        ChoiceChip(
+                          key: ValueKey('practice-group-option-${entry.key}'),
+                          avatar: Icon(_groupIcon(entry.value), size: 18),
+                          label: Text(tr(entry.value)),
+                          showCheckmark: false,
+                          selected: entry.key == widget.group,
+                          onSelected: (_) => Navigator.pop(context, entry.key),
+                        ),
+                    ],
+                  ),
+                  _title('How'),
+                  _switcher(
+                    'practice-direction',
+                    const [
+                      (false, 'listen', 'Listening', Icons.headphones_outlined),
+                      (true, 'send', 'Sending', Icons.touch_app_outlined),
+                    ],
+                    _mode.isSending,
+                    (sending) => _select(sending: sending),
+                  ),
+                  const SizedBox(height: 10),
+                  _switcher(
+                    'practice-answer',
+                    [
+                      (
+                        false,
+                        'open',
+                        _mode.isSending ? 'Morse key' : 'Type',
+                        _mode.isSending
+                            ? Icons.radio_button_checked
+                            : Icons.keyboard_outlined,
+                      ),
+                      (true, 'choices', '4 choices', Icons.grid_view_outlined),
+                    ],
+                    _mode.isChoices,
+                    (choices) => _select(choices: choices),
+                  ),
+                  if (widget.onSignalButtons case final onChanged?
+                      when _mode == PracticeMode.send || widget.exam)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: SwitchListTile(
+                        key: const ValueKey('signal-buttons'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          tr('Dot and dash buttons'),
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                        subtitle: Text(
+                          tr('Extra buttons if tap and hold is difficult.'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        value: _signalButtons,
+                        onChanged: (value) {
+                          setState(() => _signalButtons = value);
+                          onChanged(value);
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     ),
   );
 
@@ -345,6 +493,7 @@ class PracticeHeader extends StatelessWidget {
   };
 }
 
+/// Listen, hint and skip: the same three icons in every practice mode.
 class PracticeSignalActions extends StatelessWidget {
   const PracticeSignalActions({
     super.key,
@@ -352,44 +501,61 @@ class PracticeSignalActions extends StatelessWidget {
     required this.hideHint,
     required this.onListen,
     required this.onHint,
+    required this.onSkip,
+    this.prominentListen = false,
   });
-  final bool playing, hideHint;
+  final bool playing, hideHint, prominentListen;
   final VoidCallback onListen, onHint;
 
+  /// Null where skipping is not allowed.
+  final VoidCallback? onSkip;
+
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 32,
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Flexible(
-          child: TextButton.icon(
-            onPressed: onListen,
+  Widget build(BuildContext context) {
+    final listenIcon = Icon(
+      playing ? Icons.stop : Icons.volume_up_outlined,
+      size: 21,
+      color: prominentListen
+          ? Theme.of(context).colorScheme.onPrimary
+          : null,
+    );
+    final listenTooltip = tr(playing ? 'Stop' : 'Listen');
+    return SizedBox(
+      height: 44,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 12,
+        children: [
+          IconButton(
+            tooltip: tr(hideHint ? 'Show hint' : 'Hide hint'),
+            onPressed: onHint,
             icon: Icon(
-              playing ? Icons.stop_circle_outlined : Icons.headphones_outlined,
-              size: 16,
-            ),
-            label: Text(
-              tr(playing ? 'Stop' : 'Listen'),
-              style: const TextStyle(fontSize: 11),
-            ),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              hideHint
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 21,
             ),
           ),
-        ),
-        IconButton(
-          tooltip: tr(hideHint ? 'Show hint' : 'Hide hint'),
-          onPressed: onHint,
-          visualDensity: VisualDensity.compact,
-          icon: Icon(
-            hideHint
-                ? Icons.visibility_outlined
-                : Icons.visibility_off_outlined,
-            size: 18,
-          ),
-        ),
-      ],
-    ),
-  );
+          if (prominentListen)
+            IconButton.filled(
+              tooltip: listenTooltip,
+              onPressed: onListen,
+              icon: listenIcon,
+            )
+          else
+            IconButton(
+              tooltip: listenTooltip,
+              onPressed: onListen,
+              icon: listenIcon,
+            ),
+          if (onSkip != null)
+            IconButton(
+              tooltip: tr('Skip letter'),
+              onPressed: onSkip,
+              icon: const Icon(Icons.skip_next_outlined, size: 23),
+            ),
+        ],
+      ),
+    );
+  }
 }

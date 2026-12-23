@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'morse.dart';
 import 'practice_controls.dart';
+import 'practice_goals.dart';
 import 'practice_content.dart';
 import 'platform_service.dart';
 import 'app_palette.dart';
@@ -24,10 +25,9 @@ class RecognitionWorkspace extends StatefulWidget {
     this.suspended = false,
     this.dark = false,
     this.onHint,
+    this.onSetup,
     this.onMode,
     this.onGroup,
-    this.correct,
-    this.attempts,
     this.sessionId = '',
     this.examMode = false,
     this.examQuestion = 0,
@@ -36,7 +36,7 @@ class RecognitionWorkspace extends StatefulWidget {
     this.onNewSession,
     this.randomSeed,
     this.masteryLevel,
-    this.masteryCounts = const [36, 0, 0],
+    this.goal,
     this.onItemAnswer,
   });
 
@@ -44,9 +44,9 @@ class RecognitionWorkspace extends StatefulWidget {
   final String initialGroup;
   final bool sound, vibration, fourChoices, hideHint, suspended, dark;
   final VoidCallback? onHint;
+  final ValueChanged<bool>? onSetup;
   final ValueChanged<PracticeMode>? onMode;
   final ValueChanged<String>? onGroup;
-  final int? correct, attempts;
   final String sessionId;
   final bool examMode;
   final int examQuestion, examLives;
@@ -54,7 +54,7 @@ class RecognitionWorkspace extends StatefulWidget {
   final VoidCallback? onNewSession;
   final int? randomSeed;
   final int Function(String item)? masteryLevel;
-  final List<int> masteryCounts;
+  final GoalStatus? goal;
   final void Function(String item, bool correct)? onItemAnswer;
   final void Function(String letter, bool correct) onAnswer;
 
@@ -76,7 +76,7 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
   bool get _suspended => widget.suspended || _lifecycleSuspended;
   List<String> _choices = [];
   final _wrongChoices = <String>{};
-  int _playback = 0, _signalIndex = -1, _attempts = 0, _successes = 0;
+  int _playback = 0, _signalIndex = -1;
   String _feedback = '';
   Color get accentColor => morseAccentFor(widget.dark);
   bool get _phrases => _group == '@words' || _group == '@sentences';
@@ -221,10 +221,8 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
     final correct = value == _target;
     setState(() {
       _stop();
-      _attempts++;
       _correct = correct;
       if (correct) {
-        _successes++;
         _feedback = 'Correct! It’s $_target. Next letter…';
       } else {
         _wrongChoices.add(value);
@@ -246,10 +244,6 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
   }
 
   void _setMode(PracticeMode mode) {
-    if (widget.onMode != null) {
-      widget.onMode!(mode);
-      return;
-    }
     if (mode == PracticeMode.send) return;
     setState(() {
       _stop();
@@ -259,10 +253,6 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
   }
 
   void _setGroup(String group) {
-    if (widget.onGroup != null) {
-      widget.onGroup!(group);
-      return;
-    }
     setState(() {
       _stop();
       _group = group;
@@ -326,10 +316,6 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
     ),
     child: Column(
       children: [
-        Text(
-          tr(_phrases ? 'NAME THIS WORD OR SENTENCE' : 'NAME THIS CHARACTER'),
-          style: TextStyle(fontSize: 9, color: _muted),
-        ),
         Expanded(
           child: Center(
             child: _hideHint
@@ -367,7 +353,7 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
             height: 20,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: _signalIndex < 0 ? _line : accentColor,
+              color: _signalIndex < 0 ? Colors.transparent : accentColor,
             ),
           ),
         PracticeSignalActions(
@@ -375,6 +361,8 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
           hideHint: _hideHint,
           onListen: _play,
           onHint: widget.onHint ?? () => setState(() => _hideHint = !_hideHint),
+          onSkip: widget.examMode ? null : _next,
+          prominentListen: true,
         ),
         if (widget.examStatus.isNotEmpty)
           SizedBox(
@@ -399,11 +387,7 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
               child: Semantics(
                 liveRegion: true,
                 child: Text(
-                  widget.examStatus == 'failed'
-                      ? tr('Exam failed · three mistakes')
-                      : widget.examStatus == 'passed'
-                      ? tr('Exam passed!')
-                      : tr(_feedback),
+                  tr(_feedback),
                   key: const ValueKey('recognition-feedback'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -526,28 +510,6 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
     );
   }
 
-  Widget _stats() => SizedBox(
-    height: 34,
-    child: Row(
-      children: [
-        Expanded(
-          child: PracticeStats(
-            correct: widget.correct ?? _successes,
-            attempts: widget.attempts ?? _attempts,
-            examQuestion: widget.examMode ? widget.examQuestion : null,
-            examLives: widget.examLives,
-            examStatus: widget.examStatus,
-          ),
-        ),
-        IconButton(
-          tooltip: tr('Skip letter'),
-          onPressed: widget.examMode ? null : _next,
-          icon: Icon(Icons.skip_next_outlined, color: _muted),
-        ),
-      ],
-    ),
-  );
-
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -560,17 +522,16 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
               mode: _fourChoices ? PracticeMode.choices : PracticeMode.type,
               group: _group,
               groups: widget.groups,
-              onMode: _setMode,
-              onGroup: _setGroup,
-              onNewSession:
-                  widget.onNewSession ??
-                  () => setState(() {
-                    _stop();
-                    _attempts = 0;
-                    _successes = 0;
-                    _pickQuestion(previous: _target);
-                  }),
+              // Direct callbacks: this state is gone once the sheet switches to
+              // a sending mode.
+              onMode: widget.onMode ?? _setMode,
+              onGroup: widget.onGroup ?? _setGroup,
+              onSetup: widget.onSetup,
+              goal: widget.goal,
               exam: widget.examMode,
+              examQuestion: widget.examQuestion,
+              examLives: widget.examLives,
+              examStatus: widget.examStatus,
             );
             if (bounds.maxHeight < 440) {
               return SingleChildScrollView(
@@ -584,13 +545,6 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
                       height: _fourChoices ? 176 : 64,
                       child: _answers(),
                     ),
-                    MasteryDistributionBar(
-                      counts: widget.masteryCounts,
-                      dark: widget.dark,
-                      showCounts: false,
-                      height: 8,
-                    ),
-                    _stats(),
                   ],
                 ),
               );
@@ -598,20 +552,13 @@ class _RecognitionWorkspaceState extends State<RecognitionWorkspace>
             return Column(
               children: [
                 header,
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 Expanded(flex: 3, child: _challenge()),
                 const SizedBox(height: 10),
                 if (_fourChoices)
                   Expanded(flex: 2, child: _answers())
                 else
                   SizedBox(height: 64, child: _answers()),
-                MasteryDistributionBar(
-                  counts: widget.masteryCounts,
-                  dark: widget.dark,
-                  showCounts: false,
-                  height: 8,
-                ),
-                _stats(),
               ],
             );
           },

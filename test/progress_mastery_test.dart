@@ -46,8 +46,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Learn').last);
     await tester.pumpAndSettle();
-    expect(find.text('Your current level'), findsOneWidget);
-    expect(find.text('Letters & numbers · all practice modes'), findsOneWidget);
+    expect(find.text('Mastery'), findsOneWidget);
+    expect(find.text('Letters & numbers'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learn-character-mastery')),
       findsOneWidget,
@@ -59,7 +59,7 @@ void main() {
       ),
       findsAtLeastNWidgets(1),
     );
-    expect(find.textContaining('G 0  Y 0  R 36'), findsOneWidget);
+    expect(find.text('0 of 36 strong'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

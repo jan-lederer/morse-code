@@ -2,11 +2,9 @@ import 'morse.dart';
 import 'practice_controls.dart';
 
 enum ProgressPeriod {
-  all('All time', null),
-  day('Last day', 1),
-  week('Last week', 7),
-  month('Last month', 30),
-  year('Last year', 365);
+  week('7 days', 7),
+  month('30 days', 30),
+  all('All time', null);
 
   const ProgressPeriod(this.label, this.days);
   final String label;
@@ -157,7 +155,6 @@ class ProgressSummary {
   int get correct => earlierCorrect + records.where((r) => r.correct).length;
   int? get accuracy =>
       attempts == 0 ? null : (correct / attempts * 100).round();
-  int get sessions => records.map((r) => r.session).toSet().length;
   int get activeDays => records
       .map((r) {
         final local = r.at.toLocal();
@@ -165,11 +162,22 @@ class ProgressSummary {
       })
       .toSet()
       .length;
-  int get unassistedCorrect =>
-      records.where((r) => r.correct && !r.hinted).length;
-  int get streak {
-    final ordered = [...records]..sort((a, b) => b.at.compareTo(a.at));
-    return ordered.takeWhile((r) => r.correct).length;
+
+  /// Characters with mistakes, weakest first.
+  List<(String, int)> get weakest {
+    final totals = <String, (int, int)>{};
+    for (final record in records) {
+      final (right, total) = totals[record.letter] ?? (0, 0);
+      totals[record.letter] = (right + (record.correct ? 1 : 0), total + 1);
+    }
+    return totals.entries
+        .where((e) => e.value.$1 < e.value.$2)
+        .map((e) => (e.key, (e.value.$1 / e.value.$2 * 100).round()))
+        .toList()
+      ..sort((a, b) {
+        final byAccuracy = a.$2.compareTo(b.$2);
+        return byAccuracy == 0 ? a.$1.compareTo(b.$1) : byAccuracy;
+      });
   }
 }
 
@@ -187,8 +195,53 @@ class ProgressHistory {
   final Set<String> earlierLetters;
   final List<PracticeRecord> records;
   final List<MasteryRecord> masteryRecords;
-  bool get hasEarlierResults =>
-      earlierAttempts > 0 || earlierLetters.isNotEmpty;
+
+  /// Quiet days after which a strong item needs a refresh.
+  static const refreshAfterDays = 3, phraseRefreshAfterDays = 14;
+
+  final _mastery = <(String?, String), (int, DateTime)>{};
+  (int, int)? _masteryVersion;
+
+  /// Level of an item from 0 (to learn) to 2 (strong). Strong items fade to 1
+  /// until they are answered again, so there is always something to refresh.
+  int masteryOf(String item, {String? kind, DateTime? now}) {
+    final entry = _masteryEntry(item, kind);
+    if (entry == null) {
+      return kind == null && earlierLetters.contains(item) ? 1 : 0;
+    }
+    return needsRefresh(item, kind: kind, now: now) ? 1 : entry.$1;
+  }
+
+  bool needsRefresh(String item, {String? kind, DateTime? now}) {
+    final entry = _masteryEntry(item, kind);
+    if (entry == null || entry.$1 < 2) return false;
+    final days = kind == null ? refreshAfterDays : phraseRefreshAfterDays;
+    return (now ?? DateTime.now()).difference(entry.$2).inDays >= days;
+  }
+
+  (int, DateTime)? _masteryEntry(String item, String? kind) {
+    final version = (records.length, masteryRecords.length);
+    if (_masteryVersion != version) {
+      _masteryVersion = version;
+      final outcomes = <(String?, String), List<(DateTime, bool)>>{};
+      for (final r in records) {
+        (outcomes[(null, r.letter)] ??= []).add((r.at, r.correct));
+      }
+      for (final r in masteryRecords) {
+        (outcomes[(r.kind, r.item)] ??= []).add((r.at, r.correct));
+      }
+      _mastery.clear();
+      for (final MapEntry(:key, :value) in outcomes.entries) {
+        value.sort((a, b) => a.$1.compareTo(b.$1));
+        _mastery[key] = (
+          masteryLevel(value.map((o) => o.$2), singleStep: key.$1 != null),
+          value.last.$1,
+        );
+      }
+    }
+    return _mastery[(kind, item)];
+  }
+
   int get totalAttempts => earlierAttempts + records.length;
   int get totalCorrect =>
       earlierCorrect + records.where((r) => r.correct).length;
@@ -254,35 +307,24 @@ class ProgressHistory {
 
   ProgressSummary summary({
     ProgressPeriod period = ProgressPeriod.all,
-    PracticeMode? mode,
-    String? characters,
     DateTime? now,
   }) {
+    final days = period.days;
+    // Old saves have no timestamps, so they only count towards all time.
+    if (days == null) {
+      return ProgressSummary(
+        records,
+        earlierAttempts: earlierAttempts,
+        earlierCorrect: earlierCorrect,
+        earlierLetters: earlierLetters,
+      );
+    }
     final end = (now ?? DateTime.now()).toUtc();
-    final start = period.days == null
-        ? null
-        : end.subtract(Duration(days: period.days!));
-    final selected = records
-        .where(
-          (r) =>
-              !r.at.isAfter(end) &&
-              (start == null || !r.at.isBefore(start)) &&
-              (mode == null || mode == r.mode) &&
-              (characters == null || characters.contains(r.letter)),
-        )
-        .toList();
-    // Old saves have neither timestamps nor mode attribution; do not invent it.
-    final includeEarlier = period == ProgressPeriod.all && mode == null;
-    final includeEarlierScore = includeEarlier && characters == null;
+    final start = end.subtract(Duration(days: days));
     return ProgressSummary(
-      selected,
-      earlierAttempts: includeEarlierScore ? earlierAttempts : 0,
-      earlierCorrect: includeEarlierScore ? earlierCorrect : 0,
-      earlierLetters: includeEarlier
-          ? earlierLetters
-                .where((c) => characters == null || characters.contains(c))
-                .toSet()
-          : {},
+      records
+          .where((r) => !r.at.isAfter(end) && !r.at.isBefore(start))
+          .toList(),
     );
   }
 }

@@ -54,6 +54,9 @@ class DeviceService {
 
   static void stopPattern() => _stopPattern();
   static Future<void> save(String value) async => _save(value.toJS);
+  // Home screen widgets only exist on Android.
+  static Future<void> updateWidget(String data) async {}
+  static Future<void> onOpenPractice(void Function() open) async {}
   static Future<void> openPrivacyPolicy() async => _openPrivacyPolicy();
   static void tone(bool enabled) => _tone(enabled.toJS);
   static void vibrate(int duration) => _vibrate(duration.toJS);

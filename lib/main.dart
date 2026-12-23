@@ -7,6 +7,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 
 import 'morse.dart';
+import 'morse_input.dart';
+import 'morse_key.dart';
 import 'morse_tree.dart';
 import 'touch_workspace.dart';
 import 'practice_workspace.dart';
@@ -16,11 +18,12 @@ import 'recognition_workspace.dart';
 import 'practice_controls.dart';
 import 'practice_content.dart';
 import 'progress_history.dart';
+import 'practice_goals.dart';
+import 'goals_overview.dart';
 import 'learn_overview.dart';
 import 'app_palette.dart';
 import 'app_strings.dart';
 import 'template_icons.dart';
-
 
 enum _ExamChoice { resume, startNew }
 
@@ -98,8 +101,13 @@ void main() {
 }
 
 class DitApp extends StatefulWidget {
-  const DitApp({super.key, this.randomSeed});
+  const DitApp({super.key, this.randomSeed, this.initialTarget});
   final int? randomSeed;
+
+  /// Fixes the first practice target (tests only); otherwise it is a
+  /// mastery-weighted random pick.
+  @visibleForTesting
+  final String? initialTarget;
   @override
   State<DitApp> createState() => _DitAppState();
 }
@@ -121,7 +129,12 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
   final learned = <String>{};
   ProgressHistory history = ProgressHistory();
   int examsPassed = 0;
-  int sessionAttempts = 0, sessionCorrect = 0, sessionSerial = 0;
+  PracticeGoals goals = PracticeGoals();
+  late GoalStatus goalStatus = goals.status(history, DateTime.now());
+  String _widgetData = '';
+  List<String> _celebration = [];
+  Timer? _celebrationTimer;
+  int sessionAttempts = 0, sessionSerial = 0;
   String sessionId = DateTime.now().microsecondsSinceEpoch.toString();
   String sequence = '',
       lastCode = '',
@@ -131,7 +144,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       result = '',
       search = '',
       selectedLetter = '';
-  bool hideHint = false;
+  bool hideHint = false, signalButtons = false;
   int sendIndex = 0;
   int examQuestion = 0, examMistakes = 0;
   String examStatus = '';
@@ -142,9 +155,20 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
   bool get examSelected => group == '@exam';
   bool get examRunning => examSelected && examStatus.isEmpty;
   String appVersion = '';
-  Timer? commitTimer, holdTimer, advanceTimer;
+  Timer? commitTimer, holdTimer, advanceTimer, _finishedTimer;
+  int _countdown = 0;
+  String _finishedLetter = '';
+  LetterOutcome _finishedOutcome = LetterOutcome.accepted;
+  LetterProgress get letterProgress => LetterProgress(
+    code: sequence,
+    pause: Duration(milliseconds: gap),
+    countdown: _countdown,
+    finished: _finishedLetter,
+    outcome: _finishedOutcome,
+  );
   final signalFeedback = SignalFeedback(DeviceService.tone);
   late final math.Random _sendChoiceRandom;
+  late final math.Random _targetRandom;
   String? _sendChoiceKey;
   List<String> _sendChoices = [];
   SignalTone? inputTone;
@@ -155,6 +179,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
   bool _walkthroughTransitionPending = false;
   Timer? _walkthroughTapTimer;
   final walkthroughTabKeys = List<GlobalKey>.generate(4, (_) => GlobalKey());
+  final walkthroughGoalsKey = GlobalKey();
   final walkthroughLearnKey = GlobalKey();
   final walkthroughTreeKey = GlobalKey();
   final walkthroughPracticeKey = GlobalKey();
@@ -169,6 +194,12 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       isTab: true,
       title: 'Learn tab',
       description: 'Select this highlighted tab to open your learning overview and progress.',
+    ),
+    _WalkthroughStop(
+      page: 0,
+      target: walkthroughGoalsKey,
+      title: 'Daily goal',
+      description: 'Reach your daily goal to keep your streak going.',
     ),
     _WalkthroughStop(
       page: 0,
@@ -203,7 +234,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       page: 2,
       target: walkthroughPracticeControlsKey,
       title: 'Practice settings',
-      description: 'Choose a practice mode and select the letters or group you want to work on.',
+      description: 'Tap here to choose what to practise and how.',
     ),
     _WalkthroughStop(
       page: 2,
@@ -252,8 +283,15 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     super.initState();
     AppStrings.language = 'EN';
     _sendChoiceRandom = math.Random(widget.randomSeed);
+    _targetRandom = math.Random(widget.randomSeed);
+    target = widget.initialTarget ?? _weightedTarget(_practiceTargets());
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    _load().whenComplete(_updateWidget);
+    DeviceService.onOpenPractice(() {
+      if (!mounted) return;
+      if (walkthroughStep != null) _endWalkthrough();
+      if (page != 2) switchPage(2);
+    });
     DeviceService.version().then((version) {
       if (mounted && version != null) setState(() => appVersion = version);
     });
@@ -278,6 +316,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
         sound = data['sound'] != false;
         vibration = data['vibration'] == true;
         hideHint = data['hideHint'] == true;
+        signalButtons = data['signalButtons'] == true;
         pace = (data['pace'] is int ? data['pace'] as int : 1).clamp(0, 2);
         appLanguage = AppStrings.languages.contains(data['language'])
             ? data['language'] as String
@@ -286,6 +325,9 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
         final loaded = ProgressHistory.fromSaved(data);
         loaded.merge(history.records);
         history = loaded;
+        goals = PracticeGoals.fromSaved(data['goals'], history);
+        goals.update(history, DateTime.now());
+        goalStatus = goals.status(history, DateTime.now());
         examsPassed =
             (data['examsPassed'] is int ? data['examsPassed'] as int : 0).clamp(
               0,
@@ -297,6 +339,14 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           ..clear()
           ..addAll(history.allLetters);
         _savedExam = _SavedExam.fromJson(data['savedExam']);
+        // Re-pick the opening target now that mastery history is known.
+        if (widget.initialTarget == null &&
+            !examSelected &&
+            sessionAttempts == 0 &&
+            result.isEmpty) {
+          target = _weightedTarget(_practiceTargets());
+          sendIndex = 0;
+        }
       });
     } catch (_) {
       /* A damaged preference never prevents startup. */
@@ -325,20 +375,57 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
         'sound': sound,
         'vibration': vibration,
         'hideHint': hideHint,
+        'signalButtons': signalButtons,
         'pace': pace,
         'attempts': attempts,
         'correct': correct,
         'learned': learned.toList(),
         'progress': history.toJson(),
         'examsPassed': examsPassed,
+        'goals': goals.toJson(),
         'savedExam': _savedExam?.toJson(),
       }),
     );
+    _updateWidget();
+  }
+
+  void _updateWidget() {
+    if (!mounted) return;
+    final data = jsonEncode({
+      ...goalStatus.toWidgetData(),
+      'language': appLanguage.toLowerCase(),
+    });
+    if (data == _widgetData) return;
+    _widgetData = data;
+    DeviceService.updateWidget(data);
+  }
+
+  /// Applies new answers to the goals; call inside [setState].
+  void _syncGoals() {
+    final now = DateTime.now();
+    final events = goals.update(history, now, before: goalStatus);
+    goalStatus = goals.status(history, now);
+    if (events.isEmpty) return;
+    _celebration = [
+      ..._celebration,
+      if (events.contains(GoalEvent.dailyGoal))
+        '${tr('Daily goal reached')} · ${streakText(goalStatus.streak)}',
+      if (events.contains(GoalEvent.weeklyGoal)) tr('Weekly goal reached'),
+      if (events.contains(GoalEvent.challenge)) tr('Challenge complete'),
+      if (events.contains(GoalEvent.levelUp))
+        trf('Level {n} reached', {'n': goalStatus.level}),
+    ];
+    _celebrationTimer?.cancel();
+    _celebrationTimer = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted) setState(() => _celebration = []);
+    });
   }
 
   @override
   void dispose() {
+    _celebrationTimer?.cancel();
     commitTimer?.cancel();
+    _finishedTimer?.cancel();
     holdTimer?.cancel();
     advanceTimer?.cancel();
     _walkthroughTapTimer?.cancel();
@@ -364,6 +451,9 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       cancelInput();
       stopPlayback();
     } else {
+      // The day may have changed while the app was in the background.
+      setState(() => goalStatus = goals.status(history, DateTime.now()));
+      _updateWidget();
       scheduleAdvance();
     }
   }
@@ -429,6 +519,30 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     if (mounted && id == playbackId) setState(() => playing = false);
   }
 
+  /// Starts the silence that finishes the open letter.
+  void _startPause() {
+    commitTimer?.cancel();
+    setState(() => _countdown++);
+    commitTimer = Timer(Duration(milliseconds: gap), commit);
+  }
+
+  /// Confirms a finished letter until the next signal; call in [setState].
+  void _showFinished(String letter, LetterOutcome outcome) {
+    _finishedLetter = letter;
+    _finishedOutcome = outcome;
+    _finishedTimer?.cancel();
+    _finishedTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _finishedLetter = '');
+    });
+  }
+
+  /// Moves to the next letter to send; spaces in sentences have no signal.
+  void _nextSendIndex() {
+    do {
+      sendIndex++;
+    } while (target[sendIndex] == ' ');
+  }
+
   void cancelInput() {
     commitTimer?.cancel();
     holdTimer?.cancel();
@@ -439,6 +553,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       setState(() {
         pressed = false;
         sequence = '';
+        _finishedLetter = '';
       });
     }
   }
@@ -458,6 +573,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     setState(() {
       pressed = true;
       holdDash = false;
+      _finishedLetter = '';
     });
     holdTimer = Timer(Duration(milliseconds: threshold), () {
       if (mounted && pressed) setState(() => holdDash = true);
@@ -483,7 +599,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     if (!cancelled) {
       addSignal(signal);
     } else if (sequence.isNotEmpty) {
-      commitTimer = Timer(Duration(milliseconds: gap), commit);
+      _startPause();
     }
   }
 
@@ -507,15 +623,16 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     }
     if (!validPrefix(sequence + value)) {
       notify('That branch ends here. Pause to send, or delete a signal.');
-      commitTimer = Timer(Duration(milliseconds: gap), commit);
+      _startPause();
       return;
     }
     setState(() {
       sequence += value;
       lastCode = '';
+      _finishedLetter = '';
     });
     buzz(value == '.' ? 20 : 65);
-    commitTimer = Timer(Duration(milliseconds: gap), commit);
+    _startPause();
   }
 
   void manual(String signal) {
@@ -542,6 +659,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     setState(() {
       lastCode = sequence;
       sequence = '';
+      var outcome = LetterOutcome.accepted;
       if (page == 1) {
         message = (message + letter);
         if (message.length > 500) {
@@ -551,10 +669,11 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       if (page == 2) {
         final expected = target[sendIndex];
         if (letter == expected && sendIndex < target.length - 1) {
-          sendIndex++;
+          _nextSendIndex();
           result = 'progress';
         } else {
           final isCorrect = letter == expected;
+          outcome = isCorrect ? LetterOutcome.complete : LetterOutcome.retry;
           _recordPracticeAnswer(
             expected,
             isCorrect,
@@ -571,7 +690,10 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           }
         }
       }
+      _showFinished(letter, outcome);
     });
+    // A correct practice answer already has its own, longer pulse.
+    if (page != 2 || examSelected || result != 'correct') buzz(40);
     save();
     scheduleAdvance();
   }
@@ -603,6 +725,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     stopPlayback();
     setState(() {
       if (value == 2 && page != 2) startSession();
+      goalStatus = goals.status(history, DateTime.now());
       page = value;
       lastCode = '';
       result = '';
@@ -675,41 +798,20 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       ? morse.keys.toList()
       : group.split('');
 
-  int _masteryLevel(String item) {
-    if (group == '@words' || group == '@sentences') {
-      final kind = group == '@words' ? 'word' : 'sentence';
-      final outcomes =
-          history.masteryRecords
-              .where((record) => record.kind == kind && record.item == item)
-              .toList()
-            ..sort((a, b) => a.at.compareTo(b.at));
-      return masteryLevel(
-        outcomes.map((record) => record.correct),
-        singleStep: true,
-      );
-    }
-    final outcomes =
-        history.records.where((record) => record.letter == item).toList()
-          ..sort((a, b) => a.at.compareTo(b.at));
-    final level = masteryLevel(outcomes.map((record) => record.correct));
-    return outcomes.isEmpty && history.earlierLetters.contains(item)
-        ? 1
-        : level;
-  }
-
-  List<int> get _masteryDistribution {
-    final counts = [0, 0, 0];
-    for (final item in _practiceTargets()) {
-      counts[_masteryLevel(item)]++;
-    }
-    return counts;
-  }
+  int _masteryLevel(String item) => history.masteryOf(
+    item,
+    kind: switch (group) {
+      '@words' => 'word',
+      '@sentences' => 'sentence',
+      _ => null,
+    },
+  );
 
   String _weightedTarget(List<String> candidates) {
     if (candidates.length == 1) return candidates.first;
     final weights = candidates.map((item) => [6, 3, 1][_masteryLevel(item)]);
     final total = weights.fold<int>(0, (sum, weight) => sum + weight);
-    var pick = math.Random().nextInt(total);
+    var pick = _targetRandom.nextInt(total);
     for (var index = 0; index < candidates.length; index++) {
       pick -= [6, 3, 1][_masteryLevel(candidates[index])];
       if (pick < 0) return candidates[index];
@@ -790,7 +892,11 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       elevation: 0,
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+      textStyle: const TextStyle(
+        fontFamily: 'Roboto',
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+      ),
     ),
   );
   Widget logo({bool light = false, double size = 23}) => Row(
@@ -1065,6 +1171,8 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
                         ],
                       ),
               ),
+              if (_celebration.isNotEmpty)
+                GoalCelebration(messages: _celebration, dark: dark),
               if (walkthroughStep != null) _walkthroughOverlay(),
             ],
           );
@@ -1131,7 +1239,12 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
                           const SizedBox(width: 13),
                           Expanded(
                             child: txt(
-                              ['Learn', 'Morse tree', 'Practice', 'Alphabet'][i],
+                              [
+                                'Learn',
+                                'Morse tree',
+                                'Practice',
+                                'Alphabet',
+                              ][i],
                               size: 13,
                               color: page == i ? appAccent : ink,
                               weight: page == i
@@ -1203,15 +1316,12 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(height: 18),
-          txt(
-            '●  Your own pace. Your own signal.',
-            size: 8,
-            color: muted,
-          ),
+          txt('●  Your own pace. Your own signal.', size: 8, color: muted),
         ],
       ),
     );
   }
+
   Widget topbar(bool wide, {bool compact = false}) => Container(
     height: compact ? 52 : 68,
     padding: EdgeInsets.symmetric(horizontal: wide ? 34 : 20),
@@ -1247,10 +1357,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           Container(
             width: 5,
             height: 5,
-            decoration: BoxDecoration(
-              color: appAccent,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: appAccent, shape: BoxShape.circle),
           ),
           const SizedBox(width: 8),
           txt('Made for your own pace', size: 10, color: muted),
@@ -1345,24 +1452,39 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       ),
     ),
   );
-  Widget touchTreePage() => TouchWorkspace(
-    walkthroughTreeKey: walkthroughTreeKey,
+  /// The input field shared by the tree and Practice.
+  Widget _morseInput({bool locked = false}) => MorseInput(
     dark: dark,
-    numbers: numbers,
-    path: visibleCode,
-    message: message,
+    code: pressed || sequence.isNotEmpty ? sequence : lastCode,
     pressed: pressed,
     holdDash: holdDash,
-    pending: sequence.isNotEmpty,
-    onNumbers: () => setState(() => numbers = !numbers),
-    onHelp: howTo,
-    onSelect: pickNode,
+    progress: letterProgress,
+    signalButtons: signalButtons,
+    locked: locked,
+    keyboardHint: MediaQuery.sizeOf(context).width >= 1050,
     onDown: pointerDown,
     onUp: pointerUp,
     onCancel: (event) => pointerUp(event, cancelled: true),
     onDot: () => manual('.'),
     onDash: () => manual('-'),
     onCommit: commit,
+  );
+
+  void _setSignalButtons(bool value) {
+    setState(() => signalButtons = value);
+    save();
+  }
+
+  Widget touchTreePage() => TouchWorkspace(
+    walkthroughTreeKey: walkthroughTreeKey,
+    dark: dark,
+    numbers: numbers,
+    path: visibleCode,
+    message: message,
+    input: _morseInput(),
+    onNumbers: () => setState(() => numbers = !numbers),
+    onHelp: howTo,
+    onSelect: pickNode,
     onSpace: () {
       commit();
       setState(() {
@@ -1380,7 +1502,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
         }
       });
       if (sequence.isNotEmpty) {
-        commitTimer = Timer(Duration(milliseconds: gap), commit);
+        _startPause();
       }
     },
     onClear: () {
@@ -1398,11 +1520,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
         'FOLLOW THE SIGNAL',
         'Connect the dots',
         'Every letter has a path. Find yours, one tap at a time.',
-        trailing: action(
-          'How it works',
-          howTo,
-          icon: Icons.info_outline,
-        ),
+        trailing: action('How it works', howTo, icon: Icons.info_outline),
       ),
       LayoutBuilder(
         builder: (context, c) {
@@ -1538,179 +1656,13 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     ),
   );
   Widget inputCard() {
-    final code = visibleCode;
     return panel(
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           heading('Make your signal', trailing: badge('LIVE', accent: true)),
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: line),
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 42,
-                  child: txt(
-                    code.isEmpty
-                        ? '—'
-                        : decode(code).isEmpty
-                        ? '?'
-                        : decode(code),
-                    size: 34,
-                    color: code.isEmpty ? muted : ink,
-                    weight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      txt(
-                        code.isEmpty ? 'Ready when you are' : symbols(code),
-                        size: code.isEmpty ? 10 : 23,
-                        color: code.isEmpty ? muted : appAccent,
-                        weight: FontWeight.w600,
-                        spacing: code.isEmpty ? 0 : 4,
-                      ),
-                      const SizedBox(height: 5),
-                      txt(
-                        sequence.isNotEmpty
-                            ? 'Keep going or pause to send'
-                            : code.isEmpty
-                            ? 'Your next letter starts here'
-                            : 'Signal received. Keep it going.',
-                        size: 8,
-                        color: muted,
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 5,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: pressed ? appAccent : appAccent,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 15),
-          Semantics(
-            label: tr('Morse key. Tap for dot. Hold for dash.'),
-            button: true,
-            child: Listener(
-              onPointerDown: pointerDown,
-              onPointerUp: pointerUp,
-              onPointerCancel: (e) => pointerUp(e, cancelled: true),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 90),
-                  width: double.infinity,
-                  height: 192,
-                  decoration: BoxDecoration(
-                    color: pressed ? appAccent : soft,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: appAccent.withValues(alpha: .35),
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      txt(
-                        '·  −',
-                        size: 50,
-                        color: pressed ? appAccentForeground : appAccent,
-                        weight: FontWeight.w500,
-                        spacing: 5,
-                      ),
-                      const SizedBox(height: 5),
-                      txt(
-                        'Tap. Hold. Connect.',
-                        size: 14,
-                        color: pressed ? Colors.white : ink,
-                        weight: FontWeight.w600,
-                      ),
-                      const SizedBox(height: 9),
-                      txt(
-                        'Tap for a dot · Hold for a dash',
-                        size: 10,
-                        color: pressed ? Colors.white70 : muted,
-                      ),
-                      const SizedBox(height: 17),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.keyboard_outlined,
-                            size: 13,
-                            color: pressed ? Colors.white70 : muted,
-                          ),
-                          const SizedBox(width: 5),
-                          txt(
-                            'or use your spacebar',
-                            size: 9,
-                            color: pressed ? Colors.white70 : muted,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 11),
-          Row(
-            children: [
-              Expanded(
-                child: action(
-                  'Dot',
-                  () => manual('.'),
-                  icon: Icons.circle,
-                ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: action(
-                  'Dash',
-                  () => manual('-'),
-                  icon: Icons.remove,
-                ),
-              ),
-              const SizedBox(width: 7),
-              IconButton.filledTonal(
-                tooltip: tr('Finish letter'),
-                onPressed: commit,
-                style: IconButton.styleFrom(
-                  backgroundColor: dark ? line : bg,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                icon: Icon(Icons.check, size: 19, color: ink),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Center(
-            child: txt(
-              'Pause to finish a letter. It’s that simple.',
-              size: 9,
-              color: muted,
-            ),
-          ),
+          const SizedBox(height: 14),
+          SizedBox(height: signalButtons ? 298 : 250, child: _morseInput()),
           const SizedBox(height: 20),
           Divider(color: line, height: 1),
           const SizedBox(height: 11),
@@ -1792,7 +1744,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
                   }
                 });
                 if (sequence.isNotEmpty) {
-                  commitTimer = Timer(Duration(milliseconds: gap), commit);
+                  _startPause();
                 }
               },
               icon: smallIcon(Icons.backspace_outlined, size: 16),
@@ -1945,11 +1897,6 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       ),
     ],
   );
-  static const lessons = [
-    ('The whole alphabet', alphabet, 'Bring all 26 letters together.'),
-    ('Make it count', '0123456789', 'A few numbers for your vocabulary.'),
-  ];
-
   Map<String, String> get practiceGroups => {
     alphabet: 'Alphabet · A–Z',
     '0123456789': 'Numbers · 0–9',
@@ -1961,7 +1908,6 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
 
   void startSession() {
     sessionAttempts = 0;
-    sessionCorrect = 0;
     sessionId = '${DateTime.now().microsecondsSinceEpoch}:${++sessionSerial}';
     _sendChoiceKey = null;
   }
@@ -1970,7 +1916,6 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     sessionAttempts++;
     attempts++;
     if (isCorrect) {
-      sessionCorrect++;
       correct++;
       learned.add(letter);
     }
@@ -2014,7 +1959,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       startSession();
       result = '';
       lastCode = '';
-      target = _practiceTargets().first;
+      target = _pickPracticeTarget();
       sendIndex = 0;
     });
   }
@@ -2116,7 +2061,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       final candidates = morse.keys
           .where((character) => character != saved.target)
           .toList();
-      resumedTarget = candidates[math.Random().nextInt(candidates.length)];
+      resumedTarget = _weightedTarget(candidates);
     }
     setState(() {
       group = '@exam';
@@ -2150,6 +2095,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     if (phrase != null && (!isCorrect || itemComplete)) {
       recordItemMastery(phrase, isCorrect);
     }
+    _syncGoals();
     if (!examSelected || examStatus.isNotEmpty) return;
     result = isCorrect ? 'correct' : letter;
     if (isCorrect) {
@@ -2197,8 +2143,20 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     }
   }
 
+  /// Pauses Practice while its setup sheet is open.
+  void _practiceSetup(bool open) {
+    if (!mounted) return;
+    advanceTimer?.cancel();
+    if (open) {
+      cancelInput();
+      stopPlayback();
+    }
+    setState(() => dialogOpen = open);
+    scheduleAdvance();
+  }
+
   void changePracticeGroup(String value) {
-    if (group == value) return;
+    if (group == value && value != '@exam') return;
     if (value == '@exam') {
       chooseExam();
       return;
@@ -2221,6 +2179,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
     setState(() {
       practiceMode = mode;
       startSession();
+      target = _pickPracticeTarget(previous: target);
       result = '';
       lastCode = '';
       sendIndex = 0;
@@ -2231,31 +2190,123 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
   }
 
   void openRecognition({String? characters, bool fourChoices = false}) {
-    if (characters != null) group = characters;
+    if (characters != null) {
+      group = characters;
+      target = _pickPracticeTarget();
+      sendIndex = 0;
+    }
     switchPage(2);
     changePracticeMode(fourChoices ? PracticeMode.choices : PracticeMode.type);
+  }
+
+  /// Opens Practice; null keeps the current mode or practice set.
+  void _openPractice(PracticeMode? mode, String? characters) {
+    if (characters == null && examSelected) characters = alphabet;
+    if (characters != null) {
+      group = characters;
+      examStatus = '';
+      examQuestion = 0;
+      examMistakes = 0;
+    }
+    target = _pickPracticeTarget();
+    sendIndex = 0;
+    switchPage(2);
+    if (mode != null) changePracticeMode(mode);
   }
 
   Widget learnPage() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _MorseFutureCard(onStart: () => switchPage(2)),
-      const SizedBox(height: 18),
+      GoalsOverview(
+        status: goalStatus,
+        dark: dark,
+        walkthroughKey: walkthroughGoalsKey,
+        onStart: () => switchPage(2),
+        onEdit: goalsDialog,
+        onChallenge: (challenge) =>
+            _openPractice(challenge.mode, challenge.group),
+      ),
+      const SizedBox(height: 26),
       LearnOverview(
         history: history,
         examsPassed: examsPassed,
-        lessons: lessons,
         dark: dark,
         walkthroughMasteryKey: walkthroughLearnKey,
-        onPractice: (mode, characters) {
-          group = characters;
-          target = group[0];
+        onPractice: _openPractice,
+        onExam: () {
           switchPage(2);
-          changePracticeMode(mode);
+          chooseExam();
         },
       ),
     ],
   );
+
+  void goalsDialog() {
+    Widget choice(
+      String key,
+      List<int> options,
+      int selected,
+      ValueChanged<int> onChanged,
+    ) => SizedBox(
+      width: double.infinity,
+      child: SegmentedButton<int>(
+        key: ValueKey(key),
+        showSelectedIcon: false,
+        segments: [
+          for (final option in options)
+            ButtonSegment(value: option, label: Text('$option')),
+        ],
+        selected: {selected},
+        onSelectionChanged: (value) => onChanged(value.first),
+      ),
+    );
+    dialog(
+      'Goals',
+      'Set your goals',
+      StatefulBuilder(
+        builder: (context, update) {
+          void apply(VoidCallback change) {
+            setState(() {
+              change();
+              _syncGoals();
+            });
+            update(() {});
+            save();
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              txt('Correct answers per day', weight: FontWeight.w600),
+              const SizedBox(height: 8),
+              choice(
+                'daily-goal',
+                dailyGoalOptions,
+                goals.dailyGoal,
+                (value) => apply(() => goals.dailyGoal = value),
+              ),
+              const SizedBox(height: 18),
+              txt('Goal days per week', weight: FontWeight.w600),
+              const SizedBox(height: 8),
+              choice(
+                'weekly-goal',
+                weeklyGoalOptions,
+                goals.weeklyGoal,
+                (value) => apply(() => goals.weeklyGoal = value),
+              ),
+              const SizedBox(height: 14),
+              txt(
+                'Days you already completed stay in your streak.',
+                size: 12,
+                color: muted,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget practicePage() =>
       practiceMode == PracticeMode.send ||
           practiceMode == PracticeMode.sendChoices
@@ -2263,8 +2314,9 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           walkthroughKey: walkthroughPracticeKey,
           walkthroughControlsKey: walkthroughPracticeControlsKey,
           dark: dark,
-          pressed: pressed,
-          holdDash: holdDash,
+          input: _morseInput(
+            locked: examStatus.isNotEmpty || result == 'correct',
+          ),
           playing: playing,
           hideHint: hideHint,
           fourChoices: practiceMode == PracticeMode.sendChoices,
@@ -2275,12 +2327,13 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           choices: _sendChoiceCodes(),
           target: target,
           hintCharacter: target[sendIndex],
-          path: visibleCode,
+          signalButtons: signalButtons,
+          onSignalButtons: _setSignalButtons,
+          onSetup: _practiceSetup,
           result: result,
           group: group,
-          correct: sessionCorrect,
-          attempts: sessionAttempts,
-          masteryCounts: _masteryDistribution,
+          goal: goalStatus,
+          targetIndex: sendIndex,
           groups: practiceGroups,
           onGroup: changePracticeGroup,
           onHint: () {
@@ -2289,12 +2342,6 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           },
           onListen: () => listen(morse[target[sendIndex]]!),
           onNext: nextTarget,
-          onDown: pointerDown,
-          onUp: pointerUp,
-          onCancel: (event) => pointerUp(event, cancelled: true),
-          onDot: () => manual('.'),
-          onDash: () => manual('-'),
-          onCommit: commit,
           onChoice: (code) {
             if (examSelected && examStatus.isNotEmpty) return;
             if (result == 'correct') return;
@@ -2302,7 +2349,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
             setState(() {
               final expected = target[sendIndex];
               if (isCorrect && sendIndex < target.length - 1) {
-                sendIndex++;
+                _nextSendIndex();
                 result = 'progress';
               } else {
                 _recordPracticeAnswer(
@@ -2327,10 +2374,14 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           groups: practiceGroups,
           initialGroup: group,
           masteryLevel: _masteryLevel,
-          masteryCounts: _masteryDistribution,
+          goal: goalStatus,
+          onSetup: _practiceSetup,
           onItemAnswer: (item, isCorrect) {
             if (!mounted) return;
-            setState(() => recordItemMastery(item, isCorrect));
+            setState(() {
+              recordItemMastery(item, isCorrect);
+              _syncGoals();
+            });
             save();
           },
           fourChoices: practiceMode == PracticeMode.choices,
@@ -2344,8 +2395,6 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           examStatus: examStatus,
           suspended: practiceSuspended || dialogOpen,
           sessionId: examSelected ? '$sessionId:$examQuestion' : sessionId,
-          correct: sessionCorrect,
-          attempts: sessionAttempts,
           onMode: changePracticeMode,
           onNewSession: restartPractice,
           onGroup: changePracticeGroup,
@@ -2537,7 +2586,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           const SizedBox(height: 15),
           panel(
             txt(
-              'Try · − to write an A. Use the big key, dot/dash buttons, or your spacebar. You can also tap a tree letter to hear and write it. The whole tree stays visible while you send.',
+              'Try · − to write an A. Use the big key or your spacebar. You can also tap a tree letter to hear and write it. The whole tree stays visible while you send.',
               size: 12,
               color: muted,
               height: 1.8,
@@ -2938,6 +2987,15 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
                                                 }
                                               : null,
                                         ),
+                                        feedbackRow(
+                                          Icons.radio_button_checked,
+                                          'Dot and dash buttons',
+                                          signalButtons,
+                                          (value) {
+                                            _setSignalButtons(value);
+                                            updateSheet(() {});
+                                          },
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -2995,8 +3053,22 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       walkthroughTargetRect = null;
     });
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _updateWalkthroughTarget(),
+      (_) => _revealWalkthroughTarget(),
     );
+  }
+
+  /// Scrolls a target that sits below the fold into view, then spotlights it.
+  void _revealWalkthroughTarget() {
+    if (!mounted || walkthroughStep == null) return;
+    final targetContext =
+        _walkthroughStops[walkthroughStep!].target.currentContext;
+    if (targetContext != null) {
+      Scrollable.ensureVisible(targetContext, alignment: .1);
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _updateWalkthroughTarget(),
+      );
+    }
+    _updateWalkthroughTarget();
   }
 
   void _updateWalkthroughTarget() {
@@ -3031,7 +3103,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       page = _walkthroughStops[next].page;
     });
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _updateWalkthroughTarget(),
+      (_) => _revealWalkthroughTarget(),
     );
   }
 
@@ -3058,7 +3130,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           _walkthroughTransitionPending = false;
         });
         WidgetsBinding.instance.addPostFrameCallback(
-          (_) => _updateWalkthroughTarget(),
+          (_) => _revealWalkthroughTarget(),
         );
       });
       return;
@@ -3411,125 +3483,4 @@ class _WalkthroughDimmer extends CustomPainter {
   @override
   bool shouldRepaint(covariant _WalkthroughDimmer oldDelegate) =>
       oldDelegate.target != target || oldDelegate.color != color;
-}
-
-class _MorseFutureCard extends StatelessWidget {
-  const _MorseFutureCard({required this.onStart});
-
-  final VoidCallback onStart;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final base = scheme.surfaceContainerLow;
-    final glow = Color.lerp(base, scheme.primary, 0.2)!;
-    final orbit = Color.lerp(base, scheme.tertiary, 0.14)!;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [glow, base, orbit],
-            stops: const [0, 0.58, 1],
-          ),
-          border: Border.all(color: scheme.primary.withValues(alpha: 0.32)),
-          borderRadius: BorderRadius.circular(26),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -44,
-              top: -55,
-              child: Container(
-                width: 170,
-                height: 170,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: scheme.primary.withValues(alpha: 0.08),
-                ),
-              ),
-            ),
-            Positioned(
-              right: -13,
-              top: -24,
-              child: Container(
-                width: 136,
-                height: 136,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: scheme.tertiary.withValues(alpha: 0.2),
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.surface.withValues(alpha: 0.78),
-                      borderRadius: BorderRadius.circular(100),
-                    ),
-                    child: Text(
-                      tr('MORSE'),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    tr('One signal at a time.'),
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.65,
-                      height: 1.12,
-                    ),
-                  ),
-                  const SizedBox(height: 9),
-                  Text(
-                    tr('Build Morse recognition at a steady, comfortable pace.'),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  FilledButton.icon(
-                    onPressed: onStart,
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 19),
-                    label: Text(
-                      tr('Start a practice'),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onPrimary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

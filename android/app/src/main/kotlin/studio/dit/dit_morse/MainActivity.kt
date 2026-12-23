@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -19,14 +20,16 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 class MainActivity : FlutterActivity() {
+    private var channel: MethodChannel? = null
+    private var practiceLaunch = false
     private var tone: AudioTrack? = null
     private var patternTrack: AudioTrack? = null
     private val patternHandler = Handler(Looper.getMainLooper())
     private var patternEnd: Runnable? = null
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "studio.dit/device")
-            .setMethodCallHandler { call, result ->
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "studio.dit/device").apply {
+            setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
                         "version" -> {
@@ -40,6 +43,14 @@ class MainActivity : FlutterActivity() {
                         "save" -> {
                             getSharedPreferences("dit", Context.MODE_PRIVATE).edit().putString("state", call.arguments as String).apply()
                             result.success(null)
+                        }
+                        "updateWidget" -> {
+                            PracticeWidget.publish(applicationContext, call.arguments as String)
+                            result.success(null)
+                        }
+                        "takePracticeLaunch" -> {
+                            result.success(practiceLaunch)
+                            practiceLaunch = false
                         }
                         "openPrivacyPolicy" -> {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://jan-lederer.github.io/morse-code/")))
@@ -68,6 +79,18 @@ class MainActivity : FlutterActivity() {
                     }
                 } catch (error: Exception) { result.error("device", error.message, null) }
             }
+        }
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Reopening from Recents repeats the old intent; only a real tap counts.
+        practiceLaunch = savedInstanceState == null &&
+            intent?.action == PracticeWidget.ACTION_PRACTICE &&
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        super.onCreate(savedInstanceState)
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == PracticeWidget.ACTION_PRACTICE) channel?.invokeMethod("openPractice", null)
     }
     private fun stopPattern() {
         patternEnd?.let { patternHandler.removeCallbacks(it) }
