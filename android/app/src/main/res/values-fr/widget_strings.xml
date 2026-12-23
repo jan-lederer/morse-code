@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Votre objectif du jour et votre série</string>
+    <string name="widget_daily_goal">Objectif du jour</string>
+    <string name="widget_of">sur %1$d</string>
+    <string name="widget_today">%1$d sur %2$d</string>
+    <string name="widget_goal_days">%1$d sur %2$d jours</string>
+    <plurals name="widget_streak">
+        <item quantity="one">%1$d jour</item>
+        <item quantity="other">%1$d jours</item>
+    </plurals>
+</resources>

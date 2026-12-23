@@ -18,17 +18,31 @@ sending practice.
 
 <img src="screenshots/settings-dark.png" alt="Shared settings sheet in dark mode with color mode and app identity cards" width="300">
 
+### Home screen widget · dark
+
+<img src="screenshots/widget-dark.png" alt="Home screen widget in dark mode with the daily goal ring and streak" width="200">
+
 ## Learn and practise
 
 - Explore the complete Morse tree and practise dots, dashes, and letter entry.
-- Use Listening or Sending, then choose typed answers or four-choice questions.
+- Tap the line at the top of Practice to choose what to practise and how:
+  Listening or Sending, open answers or four choices.
+- The tree and Practice share one key: your current letter and signals stay in
+  a line above it. Optional dot and dash buttons can be turned on in Settings.
 - Practise the alphabet, numbers, all 36 supported symbols, 100 real words, or
   100 short sentences. Sending works through a phrase one character at a time;
   Listening presents the whole phrase.
 - Take the 20-question Exam. It covers all four practice variants; three
   mistakes end the exam.
-- Track practice progress, adjust sound and vibration, and choose a theme in
-  Settings.
+- Reach a daily goal (10, 20, 40, or 60 correct answers) and a weekly number of
+  goal days, keep a streak, complete three rotating challenges a day, and
+  collect points towards the next level.
+- Strong characters fade after three days without practice (words and sentences
+  after 14), so there is always something to refresh.
+- On Android, add the home screen widget for today's goal and streak. It starts
+  at 2×2 and resizes from 2×1 upwards; larger sizes also show the week. Tapping
+  it opens Practice.
+- Adjust sound and vibration, and choose a theme in Settings.
 
 On phones and tablets, the tree and touch key fit the screen in portrait and
 landscape. Settings and progress stay on the device. Android works offline;
@@ -46,7 +60,7 @@ flutter build web --release --no-web-resources-cdn
 ```
 
 The Android application ID is `com.morse_code`. Its version name comes from
-`pubspec.yaml` (currently `1.8.1`); Android versionCode is `61`. Build both
+`pubspec.yaml` (currently `1.9.0`); Android versionCode is `67`. Build both
 Android release formats with:
 
 ```sh
@@ -71,6 +85,14 @@ ORG_GRADLE_PROJECT_localInstall=true flutter build apk --release
 
 This local-install build keeps the same signing key as earlier sideloaded
 builds. Store builds continue to use the upload key.
+
+The home screen widget has JVM tests that render every size and theme to
+`build/widget-previews`. They do not need the Flutter bundle:
+
+```sh
+cd android && ./gradlew :app:testDebugUnitTest \
+  -x :app:compileFlutterBuildDebug -x :app:copyFlutterAssetsDebug
+```
 
 Additional signal checks:
 

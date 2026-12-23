@@ -2,27 +2,19 @@ import 'package:flutter/material.dart';
 
 import 'morse.dart';
 import 'morse_tree.dart';
-import 'morse_key.dart';
 import 'app_palette.dart';
 import 'app_strings.dart';
 
 /// The tree and key share a bounded viewport, even on short phones or landscape.
 class TouchWorkspace extends StatelessWidget {
-  final bool dark, numbers, pressed, holdDash, pending;
+  final bool dark, numbers;
+
+  /// The shared input field.
+  final Widget input;
   final GlobalKey? walkthroughTreeKey;
   final String path, message;
-  final VoidCallback onNumbers,
-      onHelp,
-      onDot,
-      onDash,
-      onCommit,
-      onSpace,
-      onDelete,
-      onClear;
+  final VoidCallback onNumbers, onHelp, onSpace, onDelete, onClear;
   final ValueChanged<MorseNode> onSelect;
-  final PointerDownEventListener onDown;
-  final PointerUpEventListener onUp;
-  final PointerCancelEventListener onCancel;
   const TouchWorkspace({
     super.key,
     this.walkthroughTreeKey,
@@ -30,18 +22,10 @@ class TouchWorkspace extends StatelessWidget {
     required this.numbers,
     required this.path,
     required this.message,
-    required this.pressed,
-    required this.holdDash,
-    required this.pending,
+    required this.input,
     required this.onNumbers,
     required this.onHelp,
     required this.onSelect,
-    required this.onDown,
-    required this.onUp,
-    required this.onCancel,
-    required this.onDot,
-    required this.onDash,
-    required this.onCommit,
     required this.onSpace,
     required this.onDelete,
     required this.onClear,
@@ -135,75 +119,14 @@ class TouchWorkspace extends StatelessWidget {
                   ),
                 ),
               ),
-              SizedBox(
-                height: 34,
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 34,
-                      child: label(
-                        path.isEmpty
-                            ? '—'
-                            : decode(path).isEmpty
-                            ? '?'
-                            : decode(path),
-                        size: 25,
-                        color: accent,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                    Expanded(
-                      child: label(
-                        path.isEmpty ? 'Ready when you are' : symbols(path),
-                        size: path.isEmpty ? 10 : 20,
-                        color: path.isEmpty ? muted : ink,
-                        spacing: path.isEmpty ? 0 : 2,
-                      ),
-                    ),
-                    label(
-                      pressed
-                          ? (holdDash ? 'HOLD · DASH' : 'TAP · DOT')
-                          : pending
-                          ? 'PAUSE TO WRITE'
-                          : 'YOUR SIGNAL',
-                      size: 8,
-                      color: muted,
-                      spacing: .6,
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         );
         final controls = Column(
           children: [
             messageBar(),
-            const SizedBox(height: 7),
-            Expanded(child: touchKey()),
-            const SizedBox(height: 7),
-            SizedBox(
-              height: 40,
-              child: Row(
-                children: [
-                  Expanded(child: manualButton('Dot', Icons.circle, onDot)),
-                  const SizedBox(width: 7),
-                  Expanded(child: manualButton('Dash', Icons.remove, onDash)),
-                  const SizedBox(width: 7),
-                  IconButton.filledTonal(
-                    tooltip: tr('Finish letter'),
-                    onPressed: onCommit,
-                    style: IconButton.styleFrom(
-                      backgroundColor: surface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                    ),
-                    icon: Icon(Icons.check, size: 20, color: ink),
-                  ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 4),
+            Expanded(child: input),
           ],
         );
         if (landscape) {
@@ -218,32 +141,14 @@ class TouchWorkspace extends StatelessWidget {
         }
         return Column(
           children: [
-            Expanded(flex: 3, child: tree),
+            Expanded(flex: 5, child: tree),
             const SizedBox(height: 10),
-            Expanded(flex: 2, child: controls),
+            Expanded(flex: 4, child: controls),
           ],
         );
       },
     ),
   );
-
-  Widget manualButton(String text, IconData icon, VoidCallback onTap) =>
-      FilledButton.icon(
-        onPressed: onTap,
-        icon: Icon(icon, size: 14),
-        label: Text(tr(text)),
-        style: FilledButton.styleFrom(
-          backgroundColor: surface,
-          foregroundColor: ink,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-          textStyle: const TextStyle(
-            fontFamily: 'Roboto',
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
 
   Widget messageBar() => Container(
     height: 46,
@@ -290,14 +195,5 @@ class TouchWorkspace extends StatelessWidget {
         ),
       ],
     ),
-  );
-
-  Widget touchKey() => MorseKey(
-    dark: dark,
-    pressed: pressed,
-    holdDash: holdDash,
-    onDown: onDown,
-    onUp: onUp,
-    onCancel: onCancel,
   );
 }

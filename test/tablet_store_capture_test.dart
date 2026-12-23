@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:dit_morse/main.dart';
 import 'package:dit_morse/template_icons.dart';
 
+import 'support/practice_setup.dart';
+
 void main() {
   Future<void> captureScreens(
     WidgetTester tester, {
@@ -23,7 +25,10 @@ void main() {
     await tester.runAsync(() => _loadSdkFonts(tester));
     const rootKey = ValueKey('tablet-capture-root');
     await tester.pumpWidget(
-      const RepaintBoundary(key: rootKey, child: DitApp()),
+      const RepaintBoundary(
+        key: rootKey,
+        child: DitApp(randomSeed: 1, initialTarget: 'E'),
+      ),
     );
     await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(find.byTooltip('Open settings'));
@@ -33,10 +38,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.byIcon(TemplateIcons.darkAppearance));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(
-      tester.widget<SegmentedButton<ThemeMode>>(selector).selected,
-      {ThemeMode.dark},
-    );
+    expect(tester.widget<SegmentedButton<ThemeMode>>(selector).selected, {
+      ThemeMode.dark,
+    });
     await tester.tap(find.byTooltip('Close settings'));
     await tester.pump(const Duration(milliseconds: 500));
 
@@ -67,15 +71,7 @@ void main() {
     await tester.tap(find.text('Practice').first);
     await tester.pump(const Duration(milliseconds: 500));
     await save('practice');
-    await tester.tap(find.byKey(const ValueKey('practice-direction-listen')));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('practice-answer-style')),
-        matching: find.text('4'),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 500));
+    await setUpPractice(tester, sending: false, choices: true);
     await save('listening-choices');
   }
 

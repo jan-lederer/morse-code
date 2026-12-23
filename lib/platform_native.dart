@@ -24,6 +24,25 @@ class DeviceService {
     } catch (_) {}
   }
 
+  /// Refreshes the home screen widget. [data] is a JSON object.
+  static Future<void> updateWidget(String data) async {
+    try {
+      await _channel.invokeMethod<void>('updateWidget', data);
+    } catch (_) {}
+  }
+
+  /// Runs [open] when the app is launched or resumed from its widget.
+  static Future<void> onOpenPractice(void Function() open) async {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'openPractice') open();
+    });
+    try {
+      if (await _channel.invokeMethod<bool>('takePracticeLaunch') == true) {
+        open();
+      }
+    } catch (_) {}
+  }
+
   static Future<void> openPrivacyPolicy() async {
     try {
       await _channel.invokeMethod<void>('openPrivacyPolicy');

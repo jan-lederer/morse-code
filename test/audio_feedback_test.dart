@@ -37,7 +37,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(const DitApp());
+    await tester.pumpWidget(const DitApp(initialTarget: 'E'));
     await tester.pumpAndSettle();
     if (practice) {
       await tester.tap(find.text('Practice').last);
@@ -56,7 +56,7 @@ void main() {
         await tap.up();
         await tester.pump();
         expect(tones, [true]);
-        expect(find.text('Tap. Hold. Connect.'), findsOneWidget);
+        expect(find.text('Keep going or pause'), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 94));
         expect(tones.last, isTrue);
         await tester.pump(const Duration(milliseconds: 1));
@@ -79,7 +79,7 @@ void main() {
           await second.up();
           await tester.pump();
           expect(tones, [true]);
-          expect(find.text('Tap. Hold. Connect.'), findsOneWidget);
+          expect(find.text('Keep going or pause'), findsOneWidget);
 
           // The second release must not truncate the first dot or restart it.
           await tester.pump(Duration(milliseconds: 89 - pause));
@@ -204,7 +204,7 @@ void main() {
           case 'dispose':
             await tester.pumpWidget(const SizedBox.shrink());
           case 'mute':
-      await tester.tap(find.byTooltip('Open settings'));
+            await tester.tap(find.byTooltip('Open settings'));
             await tester.pump();
             await tester.tap(find.byType(Switch).first);
         }

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'morse.dart';
-import 'morse_key.dart';
 import 'practice_controls.dart';
+import 'practice_goals.dart';
 import 'app_palette.dart';
 import 'app_strings.dart';
 
@@ -10,31 +10,36 @@ import 'app_strings.dart';
 class PracticeWorkspace extends StatelessWidget {
   final GlobalKey? walkthroughKey;
   final GlobalKey? walkthroughControlsKey;
-  final bool dark, pressed, holdDash, playing, hideHint;
+  final bool dark, playing, hideHint;
+
+  /// The shared input field.
+  final Widget input;
   final bool fourChoices;
   final bool examMode;
   final int examQuestion, examLives;
   final String examStatus;
-  final String target, path, result, group, hintCharacter;
-  final int correct, attempts;
-  final List<int> masteryCounts;
+  final String target, result, group, hintCharacter;
+
+  /// Optional buttons for people who prefer them over tap and hold.
+  final bool signalButtons;
+  final ValueChanged<bool>? onSignalButtons;
+  final ValueChanged<bool>? onSetup;
+  final GoalStatus? goal;
+
+  /// Position of the letter to send within [target].
+  final int targetIndex;
   final Map<String, String> groups;
   final ValueChanged<String> onGroup;
   final ValueChanged<PracticeMode> onMode;
   final VoidCallback? onNewSession;
-  final VoidCallback onHint, onListen, onNext, onDot, onDash, onCommit;
+  final VoidCallback onHint, onListen, onNext;
   final List<String> choices;
   final ValueChanged<String> onChoice;
-  final PointerDownEventListener onDown;
-  final PointerUpEventListener onUp;
-  final PointerCancelEventListener onCancel;
   const PracticeWorkspace({
     super.key,
     this.walkthroughKey,
     this.walkthroughControlsKey,
     required this.dark,
-    required this.pressed,
-    required this.holdDash,
     required this.playing,
     required this.hideHint,
     this.fourChoices = false,
@@ -44,23 +49,19 @@ class PracticeWorkspace extends StatelessWidget {
     this.examStatus = '',
     required this.target,
     this.hintCharacter = '',
-    required this.path,
     required this.result,
     required this.group,
-    required this.correct,
-    required this.attempts,
-    this.masteryCounts = const [36, 0, 0],
+    this.signalButtons = false,
+    this.onSignalButtons,
+    this.onSetup,
+    this.goal,
+    required this.input,
+    this.targetIndex = 0,
     required this.groups,
     required this.onGroup,
     required this.onHint,
     required this.onListen,
     required this.onNext,
-    required this.onDown,
-    required this.onUp,
-    required this.onCancel,
-    required this.onDot,
-    required this.onDash,
-    required this.onCommit,
     this.choices = const [],
     this.onChoice = _ignoreChoice,
     required this.onMode,
@@ -119,11 +120,17 @@ class PracticeWorkspace extends StatelessWidget {
                     groups: groups,
                     onMode: onMode,
                     onGroup: onGroup,
-                    onNewSession: onNewSession,
+                    onSetup: onSetup,
+                    goal: goal,
                     exam: examMode,
+                    examQuestion: examQuestion,
+                    examLives: examLives,
+                    examStatus: examStatus,
+                    signalButtons: signalButtons,
+                    onSignalButtons: onSignalButtons,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 Expanded(
                   child: horizontal
                       ? Row(
@@ -133,7 +140,7 @@ class PracticeWorkspace extends StatelessWidget {
                             const SizedBox(width: 12),
                             Expanded(
                               flex: 5,
-                              child: fourChoices ? _choices() : controls(),
+                              child: fourChoices ? _choices() : input,
                             ),
                           ],
                         )
@@ -143,27 +150,10 @@ class PracticeWorkspace extends StatelessWidget {
                             const SizedBox(height: 10),
                             Expanded(
                               flex: 2,
-                              child: fourChoices ? _choices() : controls(),
+                              child: fourChoices ? _choices() : input,
                             ),
                           ],
                         ),
-                ),
-                MasteryDistributionBar(
-                  counts: masteryCounts,
-                  dark: dark,
-                  showCounts: false,
-                  height: 8,
-                ),
-                SizedBox(
-                  key: const ValueKey('practice-stats'),
-                  height: 34,
-                  child: PracticeStats(
-                    correct: correct,
-                    attempts: attempts,
-                    examQuestion: examMode ? examQuestion : null,
-                    examLives: examLives,
-                    examStatus: examStatus,
-                  ),
                 ),
               ],
             );
@@ -175,12 +165,39 @@ class PracticeWorkspace extends StatelessWidget {
 
   Widget targetLetter() => FittedBox(
     fit: BoxFit.contain,
-    child: label(
-      target,
-      key: const ValueKey('practice-target'),
-      size: 100,
-      weight: FontWeight.w500,
-    ),
+    child: target.length == 1 || result == 'correct'
+        ? label(
+            target,
+            key: const ValueKey('practice-target'),
+            size: 100,
+            weight: FontWeight.w500,
+          )
+        // Finished letters step back and the one to send stands out.
+        : Text.rich(
+            TextSpan(
+              children: [
+                for (var i = 0; i < target.length; i++)
+                  TextSpan(
+                    text: target[i],
+                    style: TextStyle(
+                      color: i < targetIndex
+                          ? green
+                          : i == targetIndex
+                          ? accent
+                          : ink,
+                      decoration: i == targetIndex
+                          ? TextDecoration.underline
+                          : null,
+                      decorationColor: accent,
+                      decorationThickness: 1.5,
+                    ),
+                  ),
+              ],
+            ),
+            key: const ValueKey('practice-target'),
+            maxLines: 1,
+            style: const TextStyle(fontSize: 100, fontWeight: FontWeight.w500),
+          ),
   );
   Widget hint() => label(
     hideHint
@@ -200,15 +217,6 @@ class PracticeWorkspace extends StatelessWidget {
   Widget challenge(bool horizontal) => panel(
     Column(
       children: [
-        if (!horizontal) ...[
-          label(
-            'SEND THIS LETTER',
-            size: 9,
-            color: muted,
-            weight: FontWeight.w600,
-          ),
-          const SizedBox(height: 4),
-        ],
         Expanded(
           child: horizontal
               ? Row(
@@ -235,6 +243,7 @@ class PracticeWorkspace extends StatelessWidget {
           hideHint: hideHint,
           onListen: onListen,
           onHint: onHint,
+          onSkip: examMode ? null : onNext,
         ),
         if (examStatus.isNotEmpty)
           SizedBox(
@@ -259,14 +268,10 @@ class PracticeWorkspace extends StatelessWidget {
               child: Semantics(
                 liveRegion: true,
                 child: label(
-                  examStatus == 'failed'
-                      ? 'Exam failed · three mistakes'
-                      : examStatus == 'passed'
-                      ? 'Exam passed!'
-                      : result == 'progress'
+                  result == 'progress'
                       ? 'Good. Send the next letter.'
                       : result.isEmpty
-                      ? 'Pause to send your letter'
+                      ? ''
                       : result == 'correct'
                       ? 'Correct! Next letter…'
                       : 'You sent $result. Try $target again.',
@@ -285,77 +290,6 @@ class PracticeWorkspace extends StatelessWidget {
       ],
     ),
     key: walkthroughKey,
-  );
-
-  Widget controls() => Column(
-    children: [
-      SizedBox(
-        height: 26,
-        child: Row(
-          children: [
-            SizedBox(
-              width: 30,
-              child: label(
-                path.isEmpty
-                    ? '—'
-                    : decode(path).isEmpty
-                    ? '?'
-                    : decode(path),
-                size: 22,
-                color: accent,
-                weight: FontWeight.w600,
-              ),
-            ),
-            Expanded(
-              child: label(
-                path.isEmpty ? 'Your next signal' : symbols(path),
-                size: path.isEmpty ? 11 : 19,
-                color: path.isEmpty ? muted : ink,
-              ),
-            ),
-            if (result == 'correct')
-              Icon(Icons.check_circle_outline, size: 18, color: green),
-          ],
-        ),
-      ),
-      const SizedBox(height: 5),
-      Expanded(
-        child: IgnorePointer(
-          ignoring: _locked,
-          child: MorseKey(
-            dark: dark,
-            pressed: pressed,
-            holdDash: holdDash,
-            onDown: onDown,
-            onUp: onUp,
-            onCancel: onCancel,
-          ),
-        ),
-      ),
-      const SizedBox(height: 7),
-      SizedBox(
-        height: 40,
-        child: Row(
-          children: [
-            Expanded(child: manualButton('Dot', Icons.circle, onDot)),
-            const SizedBox(width: 6),
-            Expanded(child: manualButton('Dash', Icons.remove, onDash)),
-            const SizedBox(width: 6),
-            IconButton.filledTonal(
-              tooltip: tr('Finish letter'),
-              onPressed: _locked ? null : onCommit,
-              style: IconButton.styleFrom(backgroundColor: surface),
-              icon: Icon(Icons.check, size: 19, color: ink),
-            ),
-            IconButton(
-              tooltip: tr('Skip letter'),
-              onPressed: examMode ? null : onNext,
-              icon: Icon(Icons.skip_next_outlined, size: 23, color: muted),
-            ),
-          ],
-        ),
-      ),
-    ],
   );
 
   Widget _choices() => LayoutBuilder(
@@ -392,24 +326,6 @@ class PracticeWorkspace extends StatelessWidget {
       );
     },
   );
-  Widget manualButton(String text, IconData icon, VoidCallback onTap) =>
-      FilledButton.icon(
-        onPressed: _locked ? null : onTap,
-        icon: Icon(icon, size: 12),
-        label: Text(tr(text)),
-        style: FilledButton.styleFrom(
-          backgroundColor: surface,
-          foregroundColor: ink,
-          padding: const EdgeInsets.symmetric(horizontal: 7),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-          textStyle: const TextStyle(
-            fontFamily: 'Roboto',
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
-
   bool get _locked =>
       examStatus.isNotEmpty ||
       result == 'correct' ||

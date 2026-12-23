@@ -11,6 +11,8 @@ import 'package:dit_morse/template_icons.dart';
 import 'package:dit_morse/morse.dart';
 import 'package:dit_morse/practice_content.dart';
 
+import 'support/practice_setup.dart';
+
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_PRACTICE_PREVIEWS');
   setUpAll(() async {
@@ -35,12 +37,15 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(390, 844),
     int? randomSeed,
+    String? initialTarget = 'E',
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(DitApp(randomSeed: randomSeed));
+    await tester.pumpWidget(
+      DitApp(randomSeed: randomSeed, initialTarget: initialTarget),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Practice').last);
     await tester.pumpAndSettle();
@@ -54,16 +59,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.byIcon(TemplateIcons.darkAppearance));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(
-      tester.widget<SegmentedButton<ThemeMode>>(selector).selected,
-      {ThemeMode.dark},
-    );
+    expect(tester.widget<SegmentedButton<ThemeMode>>(selector).selected, {
+      ThemeMode.dark,
+    });
     await tester.tap(find.byTooltip('Close settings'));
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  String target(WidgetTester tester) =>
-      tester.widget<Text>(find.byKey(const ValueKey('practice-target'))).data!;
+  String target(WidgetTester tester) {
+    final text = tester.widget<Text>(
+      find.byKey(const ValueKey('practice-target')),
+    );
+    return text.data ?? text.textSpan!.toPlainText();
+  }
+
   String feedback(WidgetTester tester) => tester
       .widget<Text>(find.byKey(const ValueKey('practice-feedback')))
       .data!;
@@ -73,15 +82,11 @@ void main() {
     for (final finder in [
       find.byKey(const ValueKey('practice-target')),
       find.byKey(const ValueKey('practice-hint')),
-      find.byKey(const ValueKey('practice-feedback')),
       find.byKey(const ValueKey('touch-morse-key')),
-      find.byKey(const ValueKey('practice-group')),
-      find.byKey(const ValueKey('practice-correct')),
-      find.byKey(const ValueKey('mastery-distribution')),
-      find.text('Dot'),
-      find.text('Dash'),
+      find.byKey(const ValueKey('practice-setup')),
+      find.byKey(const ValueKey('practice-today')),
+      find.byTooltip('Listen'),
       find.byTooltip('Skip letter'),
-      find.byTooltip('Finish letter'),
     ]) {
       final bounds = tester.getRect(finder);
       expect(
@@ -97,18 +102,6 @@ void main() {
       expect(bounds.width, greaterThan(0));
       expect(bounds.height, greaterThan(0));
     }
-    expect(find.byKey(const ValueKey('mastery-distribution')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('mastery-distribution-counts')),
-      findsNothing,
-    );
-    final coloredSegments = find.descendant(
-      of: find.byKey(const ValueKey('mastery-distribution')),
-      matching: find.byType(ColoredBox),
-    );
-    expect(coloredSegments, findsAtLeastNWidgets(1));
-    expect(tester.getRect(coloredSegments.first).height, greaterThan(0));
-    expect(tester.getRect(coloredSegments.first).width, greaterThan(0));
     expect(
       find.ancestor(
         of: find.byKey(const ValueKey('practice-workspace')),
@@ -119,14 +112,7 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
-  Future<void> send(WidgetTester tester, String code) async {
-    for (final signal in code.split('')) {
-      await tester.tap(find.text(signal == '.' ? 'Dot' : 'Dash'));
-      await tester.pump(const Duration(milliseconds: 10));
-    }
-    await tester.tap(find.byTooltip('Finish letter'));
-    await tester.pump();
-  }
+  const send = keyLetter;
 
   Future<void> preview(WidgetTester tester, String name) async {
     if (!capture) return;
@@ -189,8 +175,8 @@ void main() {
     expect(feedback(tester), 'Correct! Next letter…');
     expect(target(tester), 'E');
     expect(
-      tester.widget<Text>(find.byKey(const ValueKey('practice-correct'))).data,
-      '1',
+      tester.widget<Text>(find.byKey(const ValueKey('practice-today'))).data,
+      '1/20',
     );
     await preview(tester, 'practice-correct-feedback');
     await tester.pump(const Duration(milliseconds: 649));
@@ -205,8 +191,8 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(target(tester), next);
     expect(
-      tester.widget<Text>(find.byKey(const ValueKey('practice-correct'))).data,
-      '1',
+      tester.widget<Text>(find.byKey(const ValueKey('practice-today'))).data,
+      '1/20',
     );
     expect(tester.takeException(), isNull);
   });
@@ -215,29 +201,9 @@ void main() {
     tester,
   ) async {
     await openPractice(tester);
-    final groupPicker = find.byKey(const ValueKey('practice-group'));
-    final collapsedIcon = find.byKey(
-      const ValueKey('practice-group-selected-$alphabet'),
-    );
-    expect(collapsedIcon, findsOneWidget);
-    expect(
-      find.descendant(of: groupPicker, matching: find.byType(Text)),
-      findsNothing,
-    );
-    expect(
-      tester.getRect(collapsedIcon).center.dy,
-      closeTo(tester.getRect(groupPicker).center.dy, 1),
-    );
-    await tester.tap(find.byKey(const ValueKey('practice-group')));
+    expect(find.byType(ChoiceChip), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('practice-setup')));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('practice-group-option-$alphabet')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('practice-group-option-@words')),
-      findsOneWidget,
-    );
     expect(find.text('Alphabet · A–Z'), findsOneWidget);
     expect(find.text('Numbers · 0–9'), findsOneWidget);
     expect(find.text('Words · 100'), findsOneWidget);
@@ -252,15 +218,9 @@ void main() {
     await tester.tap(find.text('All symbols · 36'));
     await tester.pumpAndSettle();
     expect(morse.keys, contains(target(tester)));
-    await tester.tap(find.byKey(const ValueKey('practice-group')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Words · 100'));
-    await tester.pumpAndSettle();
+    await setUpPractice(tester, group: '@words');
     expect(practiceWords, contains(target(tester)));
-    await tester.tap(find.byKey(const ValueKey('practice-direction-send')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('4').last);
-    await tester.pumpAndSettle();
+    await setUpPractice(tester, choices: true);
     expect(find.byKey(const ValueKey('touch-morse-key')), findsNothing);
     expect(find.byType(OutlinedButton), findsNWidgets(4));
     expect(tester.takeException(), isNull);
@@ -272,10 +232,7 @@ void main() {
     var capturedRandomizedPreview = false;
     for (var seed = 0; seed < 12; seed++) {
       await openPractice(tester, randomSeed: seed);
-      await tester.tap(find.byKey(const ValueKey('practice-direction-send')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('4').last);
-      await tester.pumpAndSettle();
+      await setUpPractice(tester, choices: true);
 
       final correctCode = morse[target(tester)]!;
       final choices = find.byWidgetPredicate(
@@ -299,9 +256,7 @@ void main() {
     }
     expect(positions.length, greaterThan(1));
   });
-  testWidgets('sending choices stay above practice stats on phone layouts', (
-    tester,
-  ) async {
+  testWidgets('sending choices fit phone layouts', (tester) async {
     for (final size in [
       const Size(320, 568),
       const Size(390, 844),
@@ -309,10 +264,7 @@ void main() {
       const Size(844, 390),
     ]) {
       await openPractice(tester, size: size);
-      await tester.tap(find.byKey(const ValueKey('practice-direction-send')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('4').last);
-      await tester.pumpAndSettle();
+      await setUpPractice(tester, choices: true);
 
       final choices = find.byWidgetPredicate(
         (widget) =>
@@ -321,14 +273,11 @@ void main() {
             (widget.key as ValueKey<String>).value.startsWith('send-choice-'),
       );
       expect(choices, findsNWidgets(4), reason: 'layout $size');
-      final stats = tester.getRect(
-        find.byKey(const ValueKey('practice-stats')),
-      );
       for (var i = 0; i < 4; i++) {
         final button = tester.getRect(choices.at(i));
         expect(
           button.bottom,
-          lessThanOrEqualTo(stats.top),
+          lessThanOrEqualTo(size.height),
           reason: 'layout $size',
         );
       }
@@ -351,10 +300,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 650));
       expect(target(tester), isNot('E'));
       expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('practice-correct')))
-            .data,
-        '1',
+        tester.widget<Text>(find.byKey(const ValueKey('practice-today'))).data,
+        '1/20',
       );
       expect(tester.takeException(), isNull);
     },
@@ -374,6 +321,47 @@ void main() {
     expect(target(tester), isNot('E'));
     expect(tester.takeException(), isNull);
   });
+  testWidgets('setup pauses Practice and keeps its choices', (tester) async {
+    String? stored;
+    const channel = MethodChannel('studio.dit/device');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'load') return stored;
+      if (call.method == 'save') stored = call.arguments as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await openPractice(tester);
+    await send(tester, '.');
+    await tester.tap(find.byKey(const ValueKey('practice-setup')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(target(tester), 'E');
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 650));
+    expect(target(tester), isNot('E'));
+
+    expect(find.text('Dot'), findsNothing);
+    await setUpPractice(tester, signalButtons: true);
+    expect(find.text('Dot'), findsOneWidget);
+    expect(find.byTooltip('Finish letter'), findsOneWidget);
+    expect(jsonDecode(stored!)['signalButtons'], isTrue);
+
+    // Changing direction and set in one visit survives the workspace swap.
+    await setUpPractice(tester, sending: false, choices: true, group: '@words');
+    expect(find.byKey(const ValueKey('recognition-grid')), findsOneWidget);
+    expect(find.text('Words'), findsOneWidget);
+    expect(find.text('Listening · 4 choices'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const DitApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Practice').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Dot'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('leaving Practice cancels the pending advance', (tester) async {
     await openPractice(tester);
     await send(tester, '.');
@@ -383,7 +371,7 @@ void main() {
     await tester.tap(find.text('Practice').last);
     await tester.pumpAndSettle();
     expect(target(tester), 'E');
-    expect(feedback(tester), 'Pause to send your letter');
+    expect(feedback(tester), isEmpty);
     expect(tester.takeException(), isNull);
   });
   testWidgets('switching group cancels the previous scheduled advance', (
@@ -391,12 +379,7 @@ void main() {
   ) async {
     await openPractice(tester);
     await send(tester, '.');
-    tester
-        .widget<DropdownButton<String>>(
-          find.byKey(const ValueKey('practice-group')),
-        )
-        .onChanged!('@symbols');
-    await tester.pump();
+    await setUpPractice(tester, group: '@symbols');
     final next = target(tester);
     expect(morse.keys, contains(next));
     await tester.pump(const Duration(seconds: 1));
@@ -439,12 +422,7 @@ void main() {
         tester.widget<Text>(find.byKey(const ValueKey('practice-hint'))).data,
         '? ? ?',
       );
-      tester
-          .widget<DropdownButton<String>>(
-            find.byKey(const ValueKey('practice-group')),
-          )
-          .onChanged!('@symbols');
-      await tester.pump();
+      await setUpPractice(tester, group: '@symbols');
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('practice-hint'))).data,
         '? ? ?',
@@ -529,12 +507,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
     Future<void> openExamDialog() async {
-      tester
-          .widget<DropdownButton<String>>(
-            find.byKey(const ValueKey('practice-group')),
-          )
-          .onChanged!('@exam');
-      await tester.pumpAndSettle();
+      await setUpPractice(tester, group: '@exam');
     }
 
     await openPractice(tester);
@@ -591,6 +564,20 @@ void main() {
           .onPressed,
       isNull,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('first practice target is random rather than always E', (
+    tester,
+  ) async {
+    final starts = <String>{};
+    for (var seed = 0; seed < 12; seed++) {
+      await openPractice(tester, randomSeed: seed, initialTarget: null);
+      starts.add(target(tester));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+    expect(starts.length, greaterThan(3));
+    expect(starts.every(alphabet.contains), isTrue);
     expect(tester.takeException(), isNull);
   });
 }

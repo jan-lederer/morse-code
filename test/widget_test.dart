@@ -10,6 +10,8 @@ import 'package:dit_morse/main.dart';
 import 'package:dit_morse/template_icons.dart';
 import 'package:dit_morse/morse.dart';
 
+import 'support/practice_setup.dart';
+
 void main() {
   testWidgets('app brand displays morse instead of dit', (tester) async {
     await tester.pumpWidget(const DitApp());
@@ -85,10 +87,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const DitApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Dot').first);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('Dash').first);
-    await tester.pump(const Duration(milliseconds: 1100));
+    await keyLetter(tester, '.-');
     await tester.pumpAndSettle();
     expect(find.text('1 characters'), findsOneWidget);
     await tester.tap(find.byTooltip('Delete last signal or character'));
@@ -106,7 +105,10 @@ void main() {
       await tester.runAsync(() => _loadSdkFonts(tester));
       final screenshotKey = GlobalKey();
       await tester.pumpWidget(
-        RepaintBoundary(key: screenshotKey, child: const DitApp()),
+        RepaintBoundary(
+          key: screenshotKey,
+          child: const DitApp(randomSeed: 1, initialTarget: 'E'),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('whole-morse-tree')), findsOneWidget);
@@ -169,8 +171,7 @@ void main() {
         await tester.tap(find.text(label).last);
         await tester.pumpAndSettle();
         if (label == 'Learn') {
-          expect(find.text('MORSE'), findsOneWidget);
-          expect(find.text('FUTURE-READY LEARNING KIT'), findsNothing);
+          expect(find.text('Daily goal'), findsOneWidget);
           await captureDark('learn-dark.png');
         }
         if (label == 'Practice') await captureDark('practice-dark.png');
@@ -182,15 +183,7 @@ void main() {
       }
       await tester.tap(find.text('Practice').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('practice-direction-listen')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const ValueKey('practice-answer-style')),
-          matching: find.text('4'),
-        ),
-      );
-      await tester.pumpAndSettle();
+      await setUpPractice(tester, sending: false, choices: true);
       await captureDark('listening-choices-dark.png');
       expect(
         tester.takeException(),
@@ -213,9 +206,9 @@ void main() {
     await tester.tap(find.text('Help'));
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
-    expect(find.text('1 / 9'), findsOneWidget);
+    expect(find.text('1 / 10'), findsOneWidget);
     expect(
-      tester.widget<Text>(find.text('1 / 9')).style!.decoration,
+      tester.widget<Text>(find.text('1 / 10')).style!.decoration,
       TextDecoration.none,
     );
     expect(find.text('Learn tab'), findsOneWidget);
@@ -241,11 +234,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('2 / 9'), findsOneWidget);
+    expect(find.text('2 / 10'), findsOneWidget);
     final movingSpotlightKey = tester.widget<CustomPaint>(spotlightFinder).key;
     expect(movingSpotlightKey, isNot(initialSpotlightKey));
     await tester.pumpAndSettle();
+    expect(find.text('Daily goal'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Next step'));
+    await tester.pumpAndSettle();
     expect(find.text('Proficiency bars'), findsOneWidget);
+    expect(
+      tester
+          .getRect(find.byKey(const ValueKey('learn-character-mastery')))
+          .bottom,
+      lessThan(844),
+    );
     expect(
       find.byKey(const ValueKey('learn-character-mastery')),
       findsOneWidget,
@@ -263,9 +265,7 @@ void main() {
     await tester.tap(find.byTooltip('Next step'));
     await tester.pumpAndSettle();
     expect(find.text('Practice settings'), findsOneWidget);
-    expect(find.byTooltip('Sending mode'), findsOneWidget);
-    expect(find.byKey(const ValueKey('practice-answer-style')), findsOneWidget);
-    expect(find.byKey(const ValueKey('practice-group')), findsOneWidget);
+    expect(find.byKey(const ValueKey('practice-setup')), findsOneWidget);
     await tester.tap(find.byTooltip('Next step'));
     await tester.pumpAndSettle();
     expect(find.text('Practice a signal'), findsOneWidget);
