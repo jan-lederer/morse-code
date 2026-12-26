@@ -374,8 +374,15 @@ class _PracticeSetupSheetState extends State<_PracticeSetupSheet> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(12),
+    // Same distance to the system navigation bar as the settings sheet.
+    padding: EdgeInsets.fromLTRB(
+      12,
+      12,
+      12,
+      12 + MediaQuery.viewPaddingOf(context).bottom,
+    ),
     child: Material(
+      key: const ValueKey('practice-setup-card'),
       color: Theme.of(context).colorScheme.surface,
       clipBehavior: Clip.antiAlias,
       borderRadius: BorderRadius.circular(28),
@@ -515,9 +522,7 @@ class PracticeSignalActions extends StatelessWidget {
     final listenIcon = Icon(
       playing ? Icons.stop : Icons.volume_up_outlined,
       size: 21,
-      color: prominentListen
-          ? Theme.of(context).colorScheme.onPrimary
-          : null,
+      color: prominentListen ? Theme.of(context).colorScheme.onPrimary : null,
     );
     final listenTooltip = tr(playing ? 'Stop' : 'Listen');
     return SizedBox(

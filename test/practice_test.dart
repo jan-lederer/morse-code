@@ -447,6 +447,57 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('setup sheet clears the system navigation bar like settings', (
+    tester,
+  ) async {
+    const bar = 48.0;
+    tester.view.viewPadding = const FakeViewPadding(bottom: bar);
+    tester.view.padding = const FakeViewPadding(bottom: bar);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    await openPractice(tester);
+    await tester.tap(find.byKey(const ValueKey('practice-setup')));
+    await tester.pumpAndSettle();
+    final setup = tester.getRect(
+      find.byKey(const ValueKey('practice-setup-card')),
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open settings'));
+    await tester.pumpAndSettle();
+    final settings = tester.getRect(
+      find.byKey(const ValueKey('settings-card')),
+    );
+    expect(setup.bottom, 844 - bar - 12);
+    expect(setup.bottom, settings.bottom);
+    expect(setup.left, settings.left);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (name, stored, vibration) in [
+    ('a first start', null, true),
+    ('a saved choice', {'vibration': false}, false),
+  ]) {
+    testWidgets('sound, vibration and signal buttons after $name', (
+      tester,
+    ) async {
+      const channel = MethodChannel('studio.dit/device');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async =>
+            call.method == 'load' && stored != null ? jsonEncode(stored) : null,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await openPractice(tester);
+      final app = tester.state(find.byType(DitApp)) as dynamic;
+      expect(app.sound, isTrue);
+      expect(app.vibration, vibration);
+      expect(app.signalButtons, isFalse);
+    });
+  }
+
   testWidgets('hint preference is saved and restored across app restarts', (
     tester,
   ) async {

@@ -120,7 +120,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           WidgetsBinding.instance.platformDispatcher.platformBrightness ==
               Brightness.dark);
   bool sound = true,
-      vibration = false,
+      vibration = true,
       numbers = false,
       pressed = false,
       playing = false;
@@ -314,7 +314,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       setState(() {
         _themeMode = loadedThemeMode;
         sound = data['sound'] != false;
-        vibration = data['vibration'] == true;
+        vibration = data['vibration'] != false;
         hideHint = data['hideHint'] == true;
         signalButtons = data['signalButtons'] == true;
         pace = (data['pace'] is int ? data['pace'] as int : 1).clamp(0, 2);
@@ -1452,6 +1452,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
       ),
     ),
   );
+
   /// The input field shared by the tree and Practice.
   Widget _morseInput({bool locked = false}) => MorseInput(
     dark: dark,
@@ -1674,7 +1675,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
           feedbackRow(
             Icons.vibration_outlined,
             'Vibration',
-            vibration,
+            vibration && DeviceService.supportsVibration,
             DeviceService.supportsVibration
                 ? (v) {
                     setState(() => vibration = v);
@@ -2747,6 +2748,7 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
             child: Theme(
               data: sheetTheme,
               child: Material(
+                key: const ValueKey('settings-card'),
                 color: scheme.surface,
                 surfaceTintColor: Colors.transparent,
                 clipBehavior: Clip.antiAlias,
@@ -2975,7 +2977,8 @@ class _DitAppState extends State<DitApp> with WidgetsBindingObserver {
                                         feedbackRow(
                                           Icons.vibration_outlined,
                                           'Vibration',
-                                          vibration,
+                                          vibration &&
+                                              DeviceService.supportsVibration,
                                           DeviceService.supportsVibration
                                               ? (value) {
                                                   setState(

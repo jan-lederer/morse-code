@@ -60,7 +60,7 @@ flutter build web --release --no-web-resources-cdn
 ```
 
 The Android application ID is `com.morse_code`. Its version name comes from
-`pubspec.yaml` (currently `1.9.0`); Android versionCode is `67`. Build both
+`pubspec.yaml` (currently `1.9.1`); Android versionCode is `68`. Build both
 Android release formats with:
 
 ```sh
