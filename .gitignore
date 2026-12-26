@@ -10,3 +10,20 @@ android/local.properties
 android/key.properties
 *.keystore
 node_modules/
+
+# Credentials and signing keys
+.env
+.env.*
+!.env.example
+key.properties
+.signing/
+*.jks
+*.p12
+*.pem
+*.key
+
+# Local files and build output
+.pocket-codex/
+.DS_Store
+*.log
+*.aab
